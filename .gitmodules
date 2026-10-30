@@ -62,3 +62,6 @@
 	path = SyaiKit
 	url = https://github.com/nightscout/SyaiKit
 	branch = trio-next-dev
+[submodule "GlookoServiceKit"]
+	path = GlookoServiceKit
+	url = https://github.com/nightscout/GlookoServiceKit.git

@@ -56,6 +56,9 @@ extension Alert {
         case profileSwitched
         case scheduledProfileSwitchNotDone
         case profilesNotActivatable
+        // `GlookoManager.issueAlert(_:)`.
+        case glookoLoginRequired
+        case glookoUploadsFailing
         /// Plugin-unique alarm that doesn't merge with anything else.
         case unspecified
 
@@ -101,6 +104,8 @@ extension Alert {
             case .profileSwitched: return String(localized: "Profile Switched")
             case .scheduledProfileSwitchNotDone: return String(localized: "Scheduled Switch Not Done")
             case .profilesNotActivatable: return String(localized: "Profiles Need Attention")
+            case .glookoLoginRequired: return String(localized: "Glooko Login Required")
+            case .glookoUploadsFailing: return String(localized: "Glooko Uploads Failing")
             case .unspecified: return ""
             }
         }
