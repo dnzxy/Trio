@@ -266,6 +266,7 @@ extension WatchLoanHost {
         if plan.tempBasal == nil, plan.bolus == nil {
             await readPodAheadOfNextWake(pump)
         }
+        releasePodLinkInBackground(pump)
 
         updateLoopStatus(outputs, pump: pump)
         finish(start: start, confirmed: confirmed, result: TrioOnWatchStatus.CycleResult.enacted(
@@ -318,6 +319,17 @@ extension WatchLoanHost {
         if synced != before {
             WatchLogger.shared.info(.loop, "Quiet wake: pod status read ahead of the next wake")
         }
+    }
+
+    /// Nothing more goes to the pod this wake: in the background its link drops now instead of idling through the
+    /// kit's 4 s hold. EJM0's idea and measurements (EJM0/Trio a418bdc): watchOS gives a background wake about 10 s
+    /// of Bluetooth from the CGM's link-up, and pod traffic past that raises the count at which it cuts all of the
+    /// app's links. In kristinkand/Trio's watch mode, which drops the pod connection right after the loop (besides a
+    /// fresh connection for each command group), the count for the pod stayed at 9 over a night (watch sysdiagnose,
+    /// 1 December), against close to 200 with cut links on 20 November.
+    private func releasePodLinkInBackground(_ pump: LoanPump) {
+        guard !env.isForeground() else { return }
+        pump.releaseLink()
     }
 
     private func finish(start: Date, confirmed: Bool, result: String) {
