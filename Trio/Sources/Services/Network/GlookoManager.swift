@@ -4,6 +4,7 @@ import Foundation
 import GlookoServiceKit
 import LoopKit
 import LoopKitUI
+import MockKit
 import Swinject
 import UIKit
 
@@ -32,6 +33,8 @@ final class BaseGlookoManager: GlookoManager, Injectable {
     @Injected() private var storage: FileStorage!
     @Injected() private var pumpHistoryStorage: PumpHistoryStorage!
     @Injected() private var notificationCenter: NotificationCenter!
+    @Injected() private var settingsManager: SettingsManager!
+    @Injected() private var deviceDataManager: DeviceDataManager!
 
     // Resolved on use, so the alert manager's own dependencies needn't resolve this manager
     private let resolver: Resolver
@@ -255,7 +258,7 @@ extension BaseGlookoManager: ServiceDelegate {
         startDate _: Date?
     ) async throws {}
 
-    func deliverRemoteBolus(amountInUnits _: Double) async throws {}
+    func deliverRemoteBolus(amountInUnits _: Double, decisionId _: UUID?) async throws {}
 }
 
 extension BaseGlookoManager: StatefulPluggableDelegate {
@@ -295,8 +298,8 @@ extension BaseGlookoManager {
 
             let syncCarb: [SyncCarbObject] = Array(chunk).map { $0.convertSyncCarb() }
 
-            let result = await TidepoolUploadSerializer.awaitUpload("carbs") { completion in
-                glookoService.uploadCarbData(created: syncCarb, updated: [], deleted: [], completion: completion)
+            let result = await TidepoolUploadSerializer.awaitUpload("carbs") {
+                try await glookoService.uploadCarbData(created: syncCarb, updated: [], deleted: [])
             }
 
             switch result {
@@ -351,8 +354,8 @@ extension BaseGlookoManager {
 
         Task { [weak self] in
             await self?.uploadSerializer.enqueue(.carbsDelete) { _ in
-                let result = await TidepoolUploadSerializer.awaitUpload("carbs-delete") { completion in
-                    glookoService.uploadCarbData(created: [], updated: [], deleted: syncCarb, completion: completion)
+                let result = await TidepoolUploadSerializer.awaitUpload("carbs-delete") {
+                    try await glookoService.uploadCarbData(created: [], updated: [], deleted: syncCarb)
                 }
                 switch result {
                 case .success:
@@ -390,6 +393,13 @@ extension BaseGlookoManager {
             return
         }
 
+        // Simulated insulin is marked as handled so it never reaches Glooko, even after a real pump is paired.
+        if deviceDataManager.pumpManager is MockPumpManager {
+            info(.glooko, "Pump simulator in use: \(pending.count) pump events not sent to Glooko")
+            await markPumpEventsAsUploaded(pending.map(\.id))
+            return
+        }
+
         let now = Date()
         let basal = GlookoBasalTimeline.doses(
             pumpHistory: history,
@@ -398,9 +408,16 @@ extension BaseGlookoManager {
             now: now
         )
         let boluses = pending.compactMap(Self.bolusDose)
+        let therapy = therapySettings()
 
-        let result = await TidepoolUploadSerializer.awaitUpload("dose") { completion in
-            glookoService.uploadPumpSnapshot(basal: basal, boluses: boluses, carbs: [], now: now, completion: completion)
+        let result = await TidepoolUploadSerializer.awaitUpload("dose") {
+            try await glookoService.uploadPumpSnapshot(
+                basal: basal,
+                boluses: boluses,
+                carbs: [],
+                therapy: therapy,
+                now: now
+            )
         }
         switch result {
         case .success:
@@ -426,6 +443,7 @@ extension BaseGlookoManager {
             endDate: event.timestamp,
             value: Double(event.programmedAmount ?? amount),
             unit: .units,
+            decisionId: nil,
             deliveredUnits: Double(amount),
             syncIdentifier: event.id,
             automatic: event.isSMB ?? true,
@@ -437,6 +455,56 @@ extension BaseGlookoManager {
         storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self)
             ?? [BasalProfileEntry](from: OpenAPS.defaults(for: OpenAPS.Settings.basalProfile))
             ?? []
+    }
+
+    private func therapySettings() -> GlookoTherapySettings? {
+        guard let basalProfile = storage.retrieve(OpenAPS.Settings.basalProfile, as: [BasalProfileEntry].self),
+              let carbRatios = storage.retrieve(OpenAPS.Settings.carbRatios, as: CarbRatios.self),
+              let sensitivities = storage.retrieve(OpenAPS.Settings.insulinSensitivities, as: InsulinSensitivities.self),
+              let targets = storage.retrieve(OpenAPS.Settings.bgTargets, as: BGTargets.self)
+        else {
+            warning(.glooko, "Glooko pump file skipped: therapy settings could not be loaded")
+            return nil
+        }
+        return Self.therapySettings(
+            basalProfile: basalProfile,
+            carbRatios: carbRatios,
+            sensitivities: sensitivities,
+            targets: targets,
+            pumpSettings: settingsManager.pumpSettings,
+            threshold: settingsManager.preferences.threshold_setting,
+            units: settingsManager.settings.units
+        )
+    }
+
+    /// The user's own settings for the Glooko XT pump file, in mg/dL; the threshold is stored in mg/dL already.
+    static func therapySettings(
+        basalProfile: [BasalProfileEntry],
+        carbRatios: CarbRatios,
+        sensitivities: InsulinSensitivities,
+        targets: BGTargets,
+        pumpSettings: PumpSettings,
+        threshold: Decimal,
+        units: GlucoseUnits
+    ) -> GlookoTherapySettings {
+        func double(_ value: Decimal) -> Double { Double(truncating: value as NSNumber) }
+        func mgdL(_ value: Decimal, _ unit: GlucoseUnits) -> Double { double(unit == .mmolL ? value.asMgdL : value) }
+        func slots(_ items: [(Int, Double)]) -> [Double] {
+            GlookoTherapySettings.slots(items.map { (startMinute: $0.0, value: $0.1) })
+        }
+
+        return GlookoTherapySettings(
+            basalRates: slots(basalProfile.map { ($0.minutes, double($0.rate)) }),
+            carbRatios: slots(carbRatios.schedule.map { ($0.offset, double($0.ratio)) }),
+            sensitivities: slots(sensitivities.sensitivities.map { ($0.offset, mgdL($0.sensitivity, sensitivities.units)) }),
+            targetLows: slots(targets.targets.map { ($0.offset, mgdL($0.low, targets.units)) }),
+            targetHighs: slots(targets.targets.map { ($0.offset, mgdL($0.high, targets.units)) }),
+            maximumBolus: double(pumpSettings.maxBolus),
+            maximumBasalRate: double(pumpSettings.maxBasal),
+            insulinActionMinutes: Int(truncating: (pumpSettings.insulinActionCurve * 60) as NSNumber),
+            lowGlucoseThreshold: double(threshold),
+            displaysMmol: units == .mmolL
+        )
     }
 
     private func markPumpEventsAsUploaded(_ ids: [String]) async {
@@ -466,13 +534,14 @@ extension BaseGlookoManager {
             startDate: at,
             value: Double(amount),
             unit: .units,
+            decisionId: nil,
             syncIdentifier: id
         )]
 
         Task { [weak self] in
             await self?.uploadSerializer.enqueue(.doseDelete) { _ in
-                let result = await TidepoolUploadSerializer.awaitUpload("dose-delete") { completion in
-                    glookoService.uploadDoseData(created: [], deleted: doseDataToDelete, completion: completion)
+                let result = await TidepoolUploadSerializer.awaitUpload("dose-delete") {
+                    try await glookoService.uploadDoseData(created: [], deleted: doseDataToDelete)
                 }
                 switch result {
                 case .success:
@@ -497,20 +566,30 @@ extension BaseGlookoManager {
     private func performGlucoseUpload(generation: Int) async {
         guard let glookoService = self.glookoService else { return }
 
-        let glucose: [StoredGlucoseSample]
+        var glucose: [StoredGlucoseSample]
         do {
             glucose = try await glucoseStorage.getGlucoseNotYetUploadedToGlooko()
         } catch {
             warning(.glooko, "Failed to load pending glucose for Glooko upload", error: error)
             return
         }
+
+        // Simulated readings are marked as handled so they never reach Glooko; manual readings still go.
+        if settingsManager.settings.cgm == .simulator {
+            let simulated = glucose.filter { !$0.wasUserEntered }
+            if !simulated.isEmpty {
+                info(.glooko, "CGM simulator in use: \(simulated.count) glucose values not sent to Glooko")
+                await markGlucoseAsUploaded(simulated.compactMap { $0.syncIdentifier.flatMap(UUID.init(uuidString:)) })
+            }
+            glucose.removeAll { !$0.wasUserEntered }
+        }
         guard !glucose.isEmpty else { return }
 
         for chunk in glucose.chunks(ofCount: glookoService.glucoseDataLimit ?? 100) {
             guard await uploadSerializer.isCurrent(generation) else { return }
 
-            let result = await TidepoolUploadSerializer.awaitUpload("glucose") { completion in
-                glookoService.uploadGlucoseData(Array(chunk), completion: completion)
+            let result = await TidepoolUploadSerializer.awaitUpload("glucose") {
+                try await glookoService.uploadGlucoseData(Array(chunk))
             }
 
             switch result {

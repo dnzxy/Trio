@@ -48,6 +48,7 @@ enum GlookoBasalTimeline {
                     endDate: clippedEnd,
                     value: Double(truncating: segment.rate as NSNumber),
                     unit: .unitsPerHour,
+                    decisionId: nil,
                     automatic: segment.type == .tempBasal
                 )
             }

@@ -1,4 +1,5 @@
 import Foundation
+import GlookoServiceKit
 import LoopKit
 import Testing
 
@@ -100,5 +101,64 @@ import Testing
 
     @Test("No alerts while signed in means no issue") func testNoIssue() {
         #expect(BaseGlookoManager.uploadIssue(isAuthenticated: true, activeAlerts: []) == nil)
+    }
+
+    // MARK: - Pump file therapy settings
+
+    private func therapy(units: GlucoseUnits) -> GlookoTherapySettings {
+        let mmol = units == .mmolL
+        return BaseGlookoManager.therapySettings(
+            basalProfile: [
+                BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 0.8),
+                BasalProfileEntry(start: "06:00:00", minutes: 360, rate: 1.2)
+            ],
+            carbRatios: CarbRatios(units: .grams, schedule: [
+                CarbRatioEntry(start: "00:00:00", offset: 0, ratio: 10),
+                CarbRatioEntry(start: "12:00:00", offset: 720, ratio: 7.5)
+            ]),
+            sensitivities: InsulinSensitivities(units: units, userPreferredUnits: units, sensitivities: [
+                InsulinSensitivityEntry(sensitivity: mmol ? 3 : 54, offset: 0, start: "00:00:00")
+            ]),
+            targets: BGTargets(units: units, userPreferredUnits: units, targets: [
+                BGTargetEntry(low: mmol ? 5.5 : 100, high: mmol ? 6.1 : 110, start: "00:00:00", offset: 0)
+            ]),
+            pumpSettings: PumpSettings(insulinActionCurve: 10, maxBolus: 6, maxBasal: 3.5),
+            threshold: 70,
+            units: units
+        )
+    }
+
+    @Test("Pump file settings follow the user's schedules") func testTherapySchedules() {
+        let settings = therapy(units: .mgdL)
+
+        #expect(settings.isValid)
+        #expect(settings.basalRates[11] == 0.8)
+        #expect(settings.basalRates[12] == 1.2)
+        #expect(settings.carbRatios[23] == 10)
+        #expect(settings.carbRatios[24] == 7.5)
+        #expect(settings.sensitivities.allSatisfy { $0 == 54 })
+        #expect(settings.targetLows.allSatisfy { $0 == 100 })
+        #expect(settings.targetHighs.allSatisfy { $0 == 110 })
+    }
+
+    @Test("Pump file limits, insulin action and threshold come from Trio") func testTherapyLimits() {
+        let settings = therapy(units: .mgdL)
+
+        #expect(settings.maximumBolus == 6)
+        #expect(settings.maximumBasalRate == 3.5)
+        #expect(settings.insulinActionMinutes == 600)
+        #expect(settings.lowGlucoseThreshold == 70)
+        #expect(settings.displaysMmol == false)
+    }
+
+    @Test("mmol/L settings are converted to mg/dL") func testTherapyMmol() {
+        let settings = therapy(units: .mmolL)
+
+        #expect(settings.isValid)
+        #expect(settings.displaysMmol)
+        #expect(settings.sensitivities[0] == 54)
+        #expect(settings.targetLows[0] == 99)
+        #expect(settings.targetHighs[0] == 110)
+        #expect(settings.lowGlucoseThreshold == 70)
     }
 }

@@ -77,6 +77,7 @@ import Testing
                 startDate: date,
                 value: 1.0,
                 unit: .units,
+                decisionId: nil,
                 deliveredUnits: isMutable ? 0.4 : 1.0,
                 syncIdentifier: syncIdentifier,
                 automatic: false,
