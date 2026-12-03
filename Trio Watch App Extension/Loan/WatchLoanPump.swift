@@ -11,6 +11,13 @@ protocol LoanPump: PumpManager, ExclusiveDeviceControl, PumpDeliveryOdometer {
     var foreignSessionDetectedAt: Date? { get }
     /// Reads the pod's status once its data is older than `age` (below `ensureCurrentPumpData`'s 6 minutes).
     func readStatusIfOlder(than age: TimeInterval, completion: @escaping (Date?) -> Void)
+    /// Drops the pump's link now instead of after the kit's idle delay, for a wake that sends it nothing more.
+    func releaseLink()
+}
+
+extension LoanPump {
+    /// Kits that keep no idle link after a session (Medtrum connects on demand) have nothing to drop.
+    func releaseLink() {}
 }
 
 extension OmniPumpManager: LoanPump {}
