@@ -69,6 +69,7 @@
 		5E12FE0E2EBC0000000000C1 /* LibreLoop.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 5E12FE0E2EBC0000000000A1 /* LibreLoop.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		5E12FE0E2EBC0000000000C2 /* LibreLoopUI.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 5E12FE0E2EBC0000000000A2 /* LibreLoopUI.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		5E12FE112EBC0000000000B2 /* RoundWhiteDiscKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5E12FE112EBC0000000000B1 /* RoundWhiteDiscKit */; };
+		7E55E4A12F0A0000000000B2 /* TesseraKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7E55E4A12F0A0000000000B1 /* TesseraKit */; };
 		6B1A8D192B14D91600E76752 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B1A8D182B14D91600E76752 /* WidgetKit.framework */; };
 		6B1A8D1B2B14D91600E76752 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6B1A8D1A2B14D91600E76752 /* SwiftUI.framework */; };
 		6B1A8D282B14D91700E76752 /* LiveActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6B1A8D172B14D91600E76752 /* LiveActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -436,6 +437,7 @@
 				3EA5210000000000000000A1 /* ASN1 in Frameworks */,
 				3EA5210000000000000000B1 /* BigInt in Frameworks */,
 				5E12FE112EBC0000000000B2 /* RoundWhiteDiscKit in Frameworks */,
+				7E55E4A12F0A0000000000B2 /* TesseraKit in Frameworks */,
 				3B4BA7782D8DBD690069D5B8 /* MinimedKit.framework in Frameworks */,
 				3B4BA7762D8DBD690069D5B8 /* LibreTransmitterUI.framework in Frameworks */,
 				3E54EF2C2E476DA40006F54D /* MedtrumKit.framework in Frameworks */,
@@ -658,6 +660,7 @@
 				3B47C60F2DA0A28F00B0E5EF /* FirebaseCrashlytics */,
 				3E28F2AA2EB5337F00FB9EEB /* ConnectIQ */,
 				5E12FE112EBC0000000000B1 /* RoundWhiteDiscKit */,
+				7E55E4A12F0A0000000000B1 /* TesseraKit */,
 				3EA5210000000000000000A2 /* ASN1 */,
 				3EA5210000000000000000B2 /* BigInt */,
 			);
@@ -844,6 +847,7 @@
 				3B47C60E2DA0A28F00B0E5EF /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				3E28F2A92EB5337F00FB9EEB /* XCRemoteSwiftPackageReference "connectiq-companion-app-sdk-ios" */,
 				5E12FE112EBC0000000000B0 /* XCLocalSwiftPackageReference "RoundWhiteDiscKit" */,
+				7E55E4A12F0A0000000000B0 /* XCLocalSwiftPackageReference "TesseraKit" */,
 			);
 			productRefGroup = 388E595925AD948C0019842D /* Products */;
 			projectDirPath = "";
@@ -1679,6 +1683,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RoundWhiteDiscKit;
 		};
+		7E55E4A12F0A0000000000B0 /* XCLocalSwiftPackageReference "TesseraKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = TesseraKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1778,6 +1786,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5E12FE112EBC0000000000B0 /* XCLocalSwiftPackageReference "RoundWhiteDiscKit" */;
 			productName = RoundWhiteDiscKit;
+		};
+		7E55E4A12F0A0000000000B1 /* TesseraKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7E55E4A12F0A0000000000B0 /* XCLocalSwiftPackageReference "TesseraKit" */;
+			productName = TesseraKit;
 		};
 		CEB434FC28B90B7C00B70274 /* SwiftCharts */ = {
 			isa = XCSwiftPackageProductDependency;

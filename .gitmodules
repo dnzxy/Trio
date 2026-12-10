@@ -65,3 +65,7 @@
 	path = TandemKit
 	url = https://github.com/jwoglom/TandemKit.git
 	branch = dev
+[submodule "TesseraKit"]
+	path = TesseraKit
+	url = https://github.com/dnzxy/TesseraKit.git
+	branch = main

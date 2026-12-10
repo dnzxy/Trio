@@ -29,6 +29,9 @@
       location = "group:RoundWhiteDiscKit">
    </FileRef>
    <FileRef
+      location = "group:TesseraKit">
+   </FileRef>
+   <FileRef
       location = "group:dexcom-share-client-swift/ShareClient.xcodeproj">
    </FileRef>
    <FileRef
