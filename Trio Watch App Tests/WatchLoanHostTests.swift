@@ -948,7 +948,10 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         #expect(world.notifier.bodies[failedID] == "Kit text.\n" + WatchLoanAlerts.sensorNeedsPhone)
         #expect(world.notifier.pending[expiringID]?.date == world.clock.addingTimeInterval(3600))
         #expect(world.notifier.pending[podID]?.date == world.clock.addingTimeInterval(600))
-        #expect(world.notifier.bodies[podID] == "Kit text.\n" + WatchLoanAlerts.podNeedsPhone(patch: false))
+        #expect(
+            world.notifier.bodies[podID] == "Kit text.\n" + WatchLoanAlerts.podNeedsPhone(kind: .pump),
+            "the double is neither a pod nor a patch"
+        )
 
         await cgm.retractAlert(identifier: failed.identifier)
         #expect(world.notifier.pending[failedID] == nil)

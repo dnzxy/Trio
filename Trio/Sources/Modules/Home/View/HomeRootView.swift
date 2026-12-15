@@ -681,7 +681,7 @@ extension Home {
                     withAnimation(.spring(duration: 0.3)) { watchStartDrag.reset() }
                 }
             } message: {
-                Text(TrioOnWatchStartDrag.confirmationText(patch: trioOnWatch.status.pumpIsPatch))
+                Text(TrioOnWatchStartDrag.confirmationText(kind: trioOnWatch.status.pumpKind))
             }
             .alert(
                 String(

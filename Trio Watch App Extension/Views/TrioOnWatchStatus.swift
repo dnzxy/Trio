@@ -44,8 +44,7 @@ struct TrioOnWatchStatus: Equatable {
 
     var phase: Phase = .phone
     var phoneReachable = true
-    /// The borrowed pump is a Medtrum patch: the texts say "patch", not "pod".
-    var pumpIsPatch = false
+    var pumpKind = WatchLoanPumpKind.pod
     /// The watch has adopted the pump from the grant: control has moved, even before the first reading.
     var pumpAdopted = false
     /// The last cycle that confirmed the pump's state.
@@ -283,12 +282,25 @@ extension TrioOnWatchStatus {
     var pumpCondition: PumpCondition? {
         if podFaulted {
             return PumpCondition(
-                text: pumpIsPatch ? String(localized: "Patch stopped", comment: "Watch control line: patch fault") :
-                    String(localized: "Pod stopped", comment: "Watch control line: pod fault"),
-                spoken: pumpIsPatch ? String(
-                    localized: "Your patch has stopped. It is not giving insulin.",
-                    comment: "Watch status: patch fault"
-                ) : String(localized: "Your pod has stopped. It is not giving insulin.", comment: "Watch status: pod fault"),
+                text: pumpKind.text(
+                    pod: String(localized: "Pod stopped", comment: "Watch control line: pod fault"),
+                    patch: String(localized: "Patch stopped", comment: "Watch control line: patch fault"),
+                    pump: String(localized: "Pump stopped", comment: "Watch control line: pump fault")
+                ),
+                spoken: pumpKind.text(
+                    pod: String(
+                        localized: "Your pod has stopped. It is not giving insulin.",
+                        comment: "Watch status: pod fault"
+                    ),
+                    patch: String(
+                        localized: "Your patch has stopped. It is not giving insulin.",
+                        comment: "Watch status: patch fault"
+                    ),
+                    pump: String(
+                        localized: "Your pump has stopped. It is not giving insulin.",
+                        comment: "Watch status: pump fault"
+                    )
+                ),
                 tier: .stale
             )
         }
@@ -304,17 +316,24 @@ extension TrioOnWatchStatus {
         }
         if podUnreachable {
             return PumpCondition(
-                text: pumpIsPatch ? String(localized: "Can't reach patch", comment: "Watch control line: patch not answering") :
-                    String(
-                        localized: "Can't reach pod",
-                        comment: "Watch control line: pod not answering"
+                text: pumpKind.text(
+                    pod: String(localized: "Can't reach pod", comment: "Watch control line: pod not answering"),
+                    patch: String(localized: "Can't reach patch", comment: "Watch control line: patch not answering"),
+                    pump: String(localized: "Can't reach pump", comment: "Watch control line: pump not answering")
+                ),
+                spoken: pumpKind.text(
+                    pod: String(
+                        localized: "Can't reach your pod. Keep your watch close to it.",
+                        comment: "Watch status: pod not answering (V3-4)"
                     ),
-                spoken: pumpIsPatch ? String(
-                    localized: "Can't reach your patch. Keep your watch close to it.",
-                    comment: "Watch status: patch not answering (V3-4)"
-                ) : String(
-                    localized: "Can't reach your pod. Keep your watch close to it.",
-                    comment: "Watch status: pod not answering (V3-4)"
+                    patch: String(
+                        localized: "Can't reach your patch. Keep your watch close to it.",
+                        comment: "Watch status: patch not answering (V3-4)"
+                    ),
+                    pump: String(
+                        localized: "Can't reach your pump. Keep your watch close to it.",
+                        comment: "Watch status: pump not answering (V3-4)"
+                    )
                 ),
                 tier: .stale
             )
@@ -472,20 +491,27 @@ extension TrioOnWatchStatus {
             )
         case .inControl:
             return phoneReachable
-                ? (pumpIsPatch ? String(
-                    localized: "Ending moves your pump and history back to your iPhone. To change your patch or sensor, end Trio on Watch first.",
-                    comment: "Watch status footer in control, phone near"
-                ) : String(
-                    localized: "Ending moves your pump and history back to your iPhone. To change your pod or sensor, end Trio on Watch first.",
-                    comment: "Watch status footer in control, phone near"
-                ))
+                ? pumpKind.text(
+                    pod: String(
+                        localized: "Ending moves your pump and history back to your iPhone. To change your pod or sensor, end Trio on Watch first.",
+                        comment: "Watch status footer in control, phone near"
+                    ),
+                    patch: String(
+                        localized: "Ending moves your pump and history back to your iPhone. To change your patch or sensor, end Trio on Watch first.",
+                        comment: "Watch status footer in control, phone near"
+                    ),
+                    pump: String(
+                        localized: "Ending moves your pump and history back to your iPhone. To change your cartridge or sensor, end Trio on Watch first.",
+                        comment: "Watch status footer in control, phone near"
+                    )
+                )
                 : String(
                     localized: "Bring your iPhone close to end. Your watch stays in control until then.",
                     comment: "Watch status footer in control, phone away"
                 )
         case let .stopped(reason):
             return [
-                Self.stopReason(reason, patch: pumpIsPatch),
+                Self.stopReason(reason, kind: pumpKind),
                 Self.pumpFailSafe,
                 String(localized: "Open Trio on your iPhone to take back your pump.", comment: "Watch stopped footer"),
                 String(
@@ -508,14 +534,17 @@ extension TrioOnWatchStatus {
         )
     }
 
-    static func stopReason(_ reason: WatchStopReason, patch: Bool = false) -> String {
+    static func stopReason(_ reason: WatchStopReason, kind: WatchLoanPumpKind = .pod) -> String {
         switch reason {
         case .superseded:
             return String(localized: "Your iPhone took back your pump.", comment: "Watch stop reason")
         case .foreignSession:
             return (
-                patch ? String(localized: "Another device used your patch.", comment: "Watch stop reason") :
-                    String(localized: "Another device used your pod.", comment: "Watch stop reason")
+                kind.text(
+                    pod: String(localized: "Another device used your pod.", comment: "Watch stop reason"),
+                    patch: String(localized: "Another device used your patch.", comment: "Watch stop reason"),
+                    pump: String(localized: "Another device used your pump.", comment: "Watch stop reason")
+                )
             )
         case .resumeWindowPassed:
             return String(localized: "Your watch couldn't loop for over 6 hours.", comment: "Watch stop reason")
@@ -593,26 +622,38 @@ extension TrioOnWatchStatus {
         if podFaulted {
             pumpLines
                 .append(
-                    pumpIsPatch ?
-                        String(
-                            localized: "Your patch has stopped. It is not giving insulin.",
-                            comment: "Watch status: patch fault"
-                        ) :
-                        String(
+                    pumpKind.text(
+                        pod: String(
                             localized: "Your pod has stopped. It is not giving insulin.",
                             comment: "Watch status: pod fault"
+                        ),
+                        patch: String(
+                            localized: "Your patch has stopped. It is not giving insulin.",
+                            comment: "Watch status: patch fault"
+                        ),
+                        pump: String(
+                            localized: "Your pump has stopped. It is not giving insulin.",
+                            comment: "Watch status: pump fault"
                         )
+                    )
                 )
             pumpLineTints.append(.loopRed)
             pumpTint = .loopRed
         }
         if podUnreachable {
-            pumpLines.append(pumpIsPatch ? String(
-                localized: "Can't reach your patch. Keep your watch close to it.",
-                comment: "Watch status: patch not answering (V3-4)"
-            ) : String(
-                localized: "Can't reach your pod. Keep your watch close to it.",
-                comment: "Watch status: pod not answering (V3-4)"
+            pumpLines.append(pumpKind.text(
+                pod: String(
+                    localized: "Can't reach your pod. Keep your watch close to it.",
+                    comment: "Watch status: pod not answering (V3-4)"
+                ),
+                patch: String(
+                    localized: "Can't reach your patch. Keep your watch close to it.",
+                    comment: "Watch status: patch not answering (V3-4)"
+                ),
+                pump: String(
+                    localized: "Can't reach your pump. Keep your watch close to it.",
+                    comment: "Watch status: pump not answering (V3-4)"
+                )
             ))
             pumpLineTints.append(.loopRed)
             pumpTint = .loopRed
@@ -626,12 +667,19 @@ extension TrioOnWatchStatus {
             if pumpTint == .secondary { pumpTint = .orange }
         }
         if let podEndsAt {
-            pumpLines.append(pumpIsPatch ? String(
-                localized: "Patch ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now))",
-                comment: "Watch status: patch time left"
-            ) : String(
-                localized: "Pod ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now))",
-                comment: "Watch status: pod time left"
+            pumpLines.append(pumpKind.text(
+                pod: String(
+                    localized: "Pod ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now))",
+                    comment: "Watch status: pod time left"
+                ),
+                patch: String(
+                    localized: "Patch ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now))",
+                    comment: "Watch status: patch time left"
+                ),
+                pump: String(
+                    localized: "Pump ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now))",
+                    comment: "Watch status: pump time left"
+                )
             ))
             let soon = podEndsAt.timeIntervalSince(now) < TrioOnWatchRules.endingSoon
             pumpLineTints.append(soon ? .orange : .secondary)
@@ -677,18 +725,25 @@ extension TrioOnWatchStatus {
 
     /// The facts that apply, then the two fixed lines (G-12). Nil facts: the phone didn't answer.
     static func startFacts(_ facts: WatchLoanStartFacts?, now: Date) -> [Fact] {
-        let patch = facts?.pumpIsPatch ?? false
+        let kind = facts?.pumpKind ?? .pod
         var result: [Fact] = []
         if let facts {
             if let podEndsAt = facts.podEndsAt {
                 result.append(Fact(
                     id: "pod",
-                    text: patch ? String(
-                        localized: "Patch ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now)).",
-                        comment: "Watch Start fact"
-                    ) : String(
-                        localized: "Pod ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now)).",
-                        comment: "Watch Start fact"
+                    text: kind.text(
+                        pod: String(
+                            localized: "Pod ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now)).",
+                            comment: "Watch Start fact"
+                        ),
+                        patch: String(
+                            localized: "Patch ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now)).",
+                            comment: "Watch Start fact"
+                        ),
+                        pump: String(
+                            localized: "Pump ends in \(TrioOnWatchRules.timeLeft(until: podEndsAt, now: now)).",
+                            comment: "Watch Start fact"
+                        )
                     ),
                     isWarning: podEndsAt.timeIntervalSince(now) < TrioOnWatchRules.endingSoon
                 ))
@@ -733,12 +788,19 @@ extension TrioOnWatchStatus {
         } else {
             result.append(Fact(
                 id: "unknown",
-                text: patch ? String(
-                    localized: "Patch, sensor and override details: unknown. Your iPhone didn't send them.",
-                    comment: "Watch Start fact when the phone didn't answer the facts query"
-                ) : String(
-                    localized: "Pod, sensor and override details: unknown. Your iPhone didn't send them.",
-                    comment: "Watch Start fact when the phone didn't answer the facts query"
+                text: kind.text(
+                    pod: String(
+                        localized: "Pod, sensor and override details: unknown. Your iPhone didn't send them.",
+                        comment: "Watch Start fact when the phone didn't answer the facts query"
+                    ),
+                    patch: String(
+                        localized: "Patch, sensor and override details: unknown. Your iPhone didn't send them.",
+                        comment: "Watch Start fact when the phone didn't answer the facts query"
+                    ),
+                    pump: String(
+                        localized: "Pump, sensor and override details: unknown. Your iPhone didn't send them.",
+                        comment: "Watch Start fact when the phone didn't answer the facts query"
+                    )
                 ),
                 isWarning: true
             ))
@@ -767,7 +829,7 @@ extension TrioOnWatchStatus {
 
 extension TrioOnWatchStatus {
     /// The text for a refusal or failure the host reported; kept on screen until dismissed (G-4).
-    static func outcomeText(_ alert: LoanAlert, patch: Bool = false) -> String? {
+    static func outcomeText(_ alert: LoanAlert, kind: WatchLoanPumpKind = .pod) -> String? {
         switch alert {
         case .phoneDidNotAnswer:
             return String(
@@ -778,15 +840,22 @@ extension TrioOnWatchStatus {
              let .startRefused(reason):
             return refusalText(reason)
         case .podUnreachable:
-            return (patch ? String(
-                localized: "Your watch couldn't reach your patch. Keep it close to your patch.",
-                comment: "Watch outcome when the first patch contact failed"
-            ) : String(
-                localized: "Your watch couldn't reach your pod. Keep it close to your pod.",
-                comment: "Watch outcome when the first pod contact failed"
-            ))
+            return kind.text(
+                pod: String(
+                    localized: "Your watch couldn't reach your pod. Keep it close to your pod.",
+                    comment: "Watch outcome when the first pod contact failed"
+                ),
+                patch: String(
+                    localized: "Your watch couldn't reach your patch. Keep it close to your patch.",
+                    comment: "Watch outcome when the first patch contact failed"
+                ),
+                pump: String(
+                    localized: "Your watch couldn't reach your pump. Keep it close to your pump.",
+                    comment: "Watch outcome when the first pump contact failed"
+                )
+            )
         case let .stopped(reason):
-            return stopReason(reason, patch: patch)
+            return stopReason(reason, kind: kind)
         default:
             return nil
         }
@@ -995,10 +1064,12 @@ extension TrioOnWatchStatus {
 extension TrioOnWatchStatus {
     /// What a cycle did, in the words of the status page.
     enum CycleResult {
-        static func noPumpStatus(patch: Bool) -> String {
-            patch
-                ? String(localized: "Stopped: couldn't read the patch.", comment: "Watch loop result")
-                : String(localized: "Stopped: couldn't read the pod.", comment: "Watch loop result")
+        static func noPumpStatus(kind: WatchLoanPumpKind) -> String {
+            kind.text(
+                pod: String(localized: "Stopped: couldn't read the pod.", comment: "Watch loop result"),
+                patch: String(localized: "Stopped: couldn't read the patch.", comment: "Watch loop result"),
+                pump: String(localized: "Stopped: couldn't read the pump.", comment: "Watch loop result")
+            )
         }
 
         static func glucose(_ failure: LoopGlucoseGuard.Failure) -> String {

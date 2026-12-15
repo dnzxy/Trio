@@ -165,7 +165,7 @@ extension WatchLoanHost {
             finish(
                 start: start,
                 confirmed: false,
-                result: TrioOnWatchStatus.CycleResult.noPumpStatus(patch: Self.isPatch(snapshot))
+                result: TrioOnWatchStatus.CycleResult.noPumpStatus(kind: Self.pumpKind(snapshot))
             )
             return
         }

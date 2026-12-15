@@ -168,7 +168,11 @@ import Testing
         let contexts: [TrioOnWatchPhoneStatus.TakeBackContext] = [.watchReachable, .watchUnreachable, .startUnconfirmed]
         let messages = Set(contexts.map { TrioOnWatchPhoneStatus.takeBackMessage($0) })
         #expect(messages.count == 3)
-        #expect(TrioOnWatchPhoneStatus.takeBackMessage(.watchUnreachable, patch: true).contains("patch"))
+        #expect(TrioOnWatchPhoneStatus.takeBackMessage(.watchUnreachable, kind: .patch).contains("patch"))
+        for context in contexts {
+            let message = TrioOnWatchPhoneStatus.takeBackMessage(context, kind: .pump)
+            #expect(!message.contains("pod") && !message.contains("patch"))
+        }
         #expect(TrioOnWatchPhoneStatus.takeBackButton(.watchReachable) == "Take Back Anyway")
         #expect(TrioOnWatchPhoneStatus.takeBackButton(.watchUnreachable) == "Take Back Pump")
     }
@@ -245,23 +249,23 @@ import Testing
 
     @Test("Drag-to-watch Start: the watch's answer, then the loan state, decide the hand-off card") func dragToStart() {
         typealias Start = TrioOnWatchPhoneStart
-        #expect(Start.stage(answer: nil, phase: .home, elapsed: 0, patch: true) == .handingOver)
-        #expect(Start.stage(answer: .requested, phase: .home, elapsed: 5, patch: true) == .handingOver)
-        #expect(Start.stage(answer: .requested, phase: .starting, elapsed: 8, patch: true) == .handingOver)
+        #expect(Start.stage(answer: nil, phase: .home, elapsed: 0, kind: .patch) == .handingOver)
+        #expect(Start.stage(answer: .requested, phase: .home, elapsed: 5, kind: .patch) == .handingOver)
+        #expect(Start.stage(answer: .requested, phase: .starting, elapsed: 8, kind: .patch) == .handingOver)
         // the check comes once the watch has the patch, not with its first loop
-        #expect(Start.stage(answer: .requested, phase: .inControl, elapsed: 12, patch: true) == .done)
-        #expect(Start.stage(answer: .requested, phase: .startUnconfirmed, elapsed: 70, patch: true) == .stillWaiting)
-        #expect(Start.stage(answer: .requested, phase: .home, elapsed: 31, patch: true).isFailed)
-        #expect(Start.stage(answer: .requested, phase: .takingBack, elapsed: 20, patch: true).isFailed)
-        #expect(Start.stage(answer: .watchAsleep, phase: .home, elapsed: 0, patch: false).isFailed)
+        #expect(Start.stage(answer: .requested, phase: .inControl, elapsed: 12, kind: .patch) == .done)
+        #expect(Start.stage(answer: .requested, phase: .startUnconfirmed, elapsed: 70, kind: .patch) == .stillWaiting)
+        #expect(Start.stage(answer: .requested, phase: .home, elapsed: 31, kind: .patch).isFailed)
+        #expect(Start.stage(answer: .requested, phase: .takingBack, elapsed: 20, kind: .patch).isFailed)
+        #expect(Start.stage(answer: .watchAsleep, phase: .home, elapsed: 0, kind: .pod).isFailed)
         // a lost answer goes by the loan state: the watch may have sent its request anyway
-        #expect(Start.stage(answer: .noAnswer, phase: .home, elapsed: 10, patch: false) == .handingOver)
-        #expect(Start.stage(answer: .noAnswer, phase: .home, elapsed: 31, patch: false).isFailed)
-        #expect(Start.stage(answer: .noAnswer, phase: .starting, elapsed: 12, patch: false) == .handingOver)
-        #expect(Start.stage(answer: .noAnswer, phase: .inControl, elapsed: 15, patch: false) == .done)
+        #expect(Start.stage(answer: .noAnswer, phase: .home, elapsed: 10, kind: .pod) == .handingOver)
+        #expect(Start.stage(answer: .noAnswer, phase: .home, elapsed: 31, kind: .pod).isFailed)
+        #expect(Start.stage(answer: .noAnswer, phase: .starting, elapsed: 12, kind: .pod) == .handingOver)
+        #expect(Start.stage(answer: .noAnswer, phase: .inControl, elapsed: 15, kind: .pod) == .done)
         #expect(
-            Start.stage(answer: .refused(.watchBatteryLow), phase: .home, elapsed: 1, patch: false)
-                == .failed(Start.refusalText(.watchBatteryLow, patch: false))
+            Start.stage(answer: .refused(.watchBatteryLow), phase: .home, elapsed: 1, kind: .pod)
+                == .failed(Start.refusalText(.watchBatteryLow, kind: .pod))
         )
 
         #expect(Start.answer(from: [WatchLoanWireKey.startAnswer: WatchLoanWireKey.startRequested]) == .requested)

@@ -197,11 +197,31 @@ import Testing
         var watch = status(.inControl)
         watch.podFaulted = true
         #expect(watch.controlLine(now: now, phoneLoopText: nil).text.lowercased().contains("pod"))
-        watch.pumpIsPatch = true
+        watch.pumpKind = .patch
         let line = watch.controlLine(now: now, phoneLoopText: nil)
         #expect(line.text.lowercased().contains("patch") && !line.text.lowercased().contains("pod"))
         #expect(watch.rows(now: now).allSatisfy { row in row.lines.allSatisfy { !$0.lowercased().contains(" pod") } })
-        #expect(TrioOnWatchStatus.stopReason(.foreignSession, patch: true).contains("patch"))
+        #expect(TrioOnWatchStatus.stopReason(.foreignSession, kind: .patch).contains("patch"))
+    }
+
+    @Test("With any other pump the texts say pump, not pod or patch") func pumpWording() {
+        var watch = status(.inControl)
+        watch.podFaulted = true
+        watch.pumpKind = .pump
+        let line = watch.controlLine(now: now, phoneLoopText: nil).text.lowercased()
+        #expect(line.contains("pump") && !line.contains("pod") && !line.contains("patch"))
+        #expect(watch.rows(now: now).allSatisfy { row in
+            row.lines.allSatisfy { !$0.lowercased().contains(" pod") && !$0.lowercased().contains("patch") }
+        })
+        let reason = TrioOnWatchStatus.stopReason(.foreignSession, kind: .pump)
+        #expect(reason.contains("pump") && !reason.contains("pod") && !reason.contains("patch"))
+    }
+
+    @Test("The pump kind comes from the pump manager's identifier") func pumpKindFromIdentifier() {
+        #expect(WatchLoanPumpKind(pluginIdentifier: "Omni") == .pod)
+        #expect(WatchLoanPumpKind(pluginIdentifier: "Medtrum") == .patch)
+        #expect(WatchLoanPumpKind(pluginIdentifier: "Dana") == .pump)
+        #expect(WatchLoanPumpKind(pluginIdentifier: nil) == .pod)
     }
 
     @Test("In watch mode the graph shows the watch's readings and forecast") func watchModeGraph() {
@@ -240,7 +260,7 @@ import Testing
         let unconfirmed = Result.enacted(.init(bolus: 0.3), tempConfirmed: nil, bolusConfirmed: false)
         #expect(unconfirmed.contains("SMB") && unconfirmed.contains("didn't confirm"))
         #expect(Result.enacted(.init(heldBack: [.pumpSuspended]), tempConfirmed: nil, bolusConfirmed: nil).contains("suspended"))
-        #expect(Result.noPumpStatus(patch: true).contains("patch"))
+        #expect(Result.noPumpStatus(kind: .patch).contains("patch"))
     }
 
     @Test("Primary action and footer by state") func primaryAndFooter() {
@@ -298,11 +318,11 @@ import Testing
         #expect(HandOffStage.stage(.start, status: watch) == .succeeded(
             "Your watch has your pod. It starts looping with its next sensor reading."
         ))
-        watch.pumpIsPatch = true
+        watch.pumpKind = .patch
         #expect(HandOffStage.stage(.start, status: watch) == .succeeded(
             "Your watch has your patch. It starts looping with its next sensor reading."
         ))
-        watch.pumpIsPatch = false
+        watch.pumpKind = .pod
         watch.phase = .inControl
         #expect(HandOffStage.stage(.start, status: watch) == .succeeded("Your watch is in control."))
         watch.phase = .stopped(.foreignSession)

@@ -36,8 +36,7 @@ struct TrioOnWatchPhoneStatus: Equatable {
     var lastLoop: Date?
     var watchReachable = false
     var podRefusesSessions = false
-    /// The phone's pump is a Medtrum patch: the texts say "patch", not "pod".
-    var pumpIsPatch = false
+    var pumpKind = WatchLoanPumpKind.pod
     /// The pump is released while this iPhone is home, with no other device seen: it waits for the user to take it.
     var podReleasedAtHome = false
     /// A paired watch with Trio installed: the glucose can be dragged onto it to start.
@@ -149,15 +148,15 @@ struct TrioOnWatchPhoneStatus: Equatable {
             return Pill(
                 symbol: "exclamationmark.triangle.fill",
                 text: podReleasedAtHome
-                    ? (
-                        pumpIsPatch
-                            ? String(localized: "Patch released", comment: "Home pill when the patch is released at home")
-                            : String(localized: "Pod released", comment: "Home pill when the pod is released at home")
+                    ? pumpKind.text(
+                        pod: String(localized: "Pod released", comment: "Home pill when the pod is released at home"),
+                        patch: String(localized: "Patch released", comment: "Home pill when the patch is released at home"),
+                        pump: String(localized: "Pump released", comment: "Home pill when the pump is released at home")
                     )
-                    : (
-                        pumpIsPatch
-                            ? String(localized: "Patch in use", comment: "Home pill when another device used the patch")
-                            : String(localized: "Pod in use", comment: "Home pill when another device used the pod")
+                    : pumpKind.text(
+                        pod: String(localized: "Pod in use", comment: "Home pill when another device used the pod"),
+                        patch: String(localized: "Patch in use", comment: "Home pill when another device used the patch"),
+                        pump: String(localized: "Pump in use", comment: "Home pill when another device used the pump")
                     ),
                 tint: .orange,
                 accessibilityLabel: banner(now: now).title
@@ -252,23 +251,27 @@ struct TrioOnWatchPhoneStatus: Equatable {
             return Banner(
                 symbol: "exclamationmark.triangle.fill",
                 title: podReleasedAtHome
-                    ? (
-                        pumpIsPatch
-                            ? String(
-                                localized: "Your Patch Is Released",
-                                comment: "Home banner title for a patch released at home"
-                            )
-                            : String(localized: "Your Pod Is Released", comment: "Home banner title for a pod released at home")
+                    ? pumpKind.text(
+                        pod: String(localized: "Your Pod Is Released", comment: "Home banner title for a pod released at home"),
+                        patch: String(
+                            localized: "Your Patch Is Released",
+                            comment: "Home banner title for a patch released at home"
+                        ),
+                        pump: String(
+                            localized: "Your Pump Is Released",
+                            comment: "Home banner title for a pump released at home"
+                        )
                     )
-                    : (
-                        pumpIsPatch
-                            ? String(localized: "Another Device Used Your Patch", comment: "Home banner title")
-                            : String(localized: "Another Device Used Your Pod", comment: "Home banner title")
+                    : pumpKind.text(
+                        pod: String(localized: "Another Device Used Your Pod", comment: "Home banner title"),
+                        patch: String(localized: "Another Device Used Your Patch", comment: "Home banner title"),
+                        pump: String(localized: "Another Device Used Your Pump", comment: "Home banner title")
                     ),
-                subtitle: pumpIsPatch ? String(
-                    localized: "Tap to use the patch on this iPhone.",
-                    comment: "Home banner subtitle"
-                ) : String(localized: "Tap to use the pod on this iPhone.", comment: "Home banner subtitle"),
+                subtitle: pumpKind.text(
+                    pod: String(localized: "Tap to use the pod on this iPhone.", comment: "Home banner subtitle"),
+                    patch: String(localized: "Tap to use the patch on this iPhone.", comment: "Home banner subtitle"),
+                    pump: String(localized: "Tap to use the pump on this iPhone.", comment: "Home banner subtitle")
+                ),
                 tint: .orange,
                 isCritical: false
             )
@@ -316,10 +319,11 @@ struct TrioOnWatchPhoneStatus: Equatable {
             return Banner(
                 symbol: "iphone",
                 title: String(localized: "Taking Back Your Pump", comment: "Home banner title"),
-                subtitle: pumpIsPatch ? String(
-                    localized: "Keep your iPhone close to your patch.",
-                    comment: "Home banner subtitle"
-                ) : String(localized: "Keep your iPhone close to your pod.", comment: "Home banner subtitle"),
+                subtitle: pumpKind.text(
+                    pod: String(localized: "Keep your iPhone close to your pod.", comment: "Home banner subtitle"),
+                    patch: String(localized: "Keep your iPhone close to your patch.", comment: "Home banner subtitle"),
+                    pump: String(localized: "Keep your iPhone close to your pump.", comment: "Home banner subtitle")
+                ),
                 tint: .insulin,
                 isCritical: false
             )
@@ -327,12 +331,19 @@ struct TrioOnWatchPhoneStatus: Equatable {
             return Banner(
                 symbol: "exclamationmark.triangle.fill",
                 title: String(localized: "Cannot Reach Your Pump", comment: "Home banner title"),
-                subtitle: pumpIsPatch ? String(
-                    localized: "Keep your iPhone close to your patch. Nothing is giving insulin automatically.",
-                    comment: "Home banner subtitle"
-                ) : String(
-                    localized: "Keep your iPhone close to your pod. Nothing is giving insulin automatically.",
-                    comment: "Home banner subtitle"
+                subtitle: pumpKind.text(
+                    pod: String(
+                        localized: "Keep your iPhone close to your pod. Nothing is giving insulin automatically.",
+                        comment: "Home banner subtitle"
+                    ),
+                    patch: String(
+                        localized: "Keep your iPhone close to your patch. Nothing is giving insulin automatically.",
+                        comment: "Home banner subtitle"
+                    ),
+                    pump: String(
+                        localized: "Keep your iPhone close to your pump. Nothing is giving insulin automatically.",
+                        comment: "Home banner subtitle"
+                    )
                 ),
                 tint: .loopRed,
                 isCritical: true
@@ -389,7 +400,7 @@ struct TrioOnWatchPhoneStatus: Equatable {
         return watchReachable ? .watchReachable : .watchUnreachable
     }
 
-    static func takeBackMessage(_ context: TakeBackContext, patch: Bool = false) -> String {
+    static func takeBackMessage(_ context: TakeBackContext, kind: WatchLoanPumpKind = .pod) -> String {
         switch context {
         case .watchReachable:
             return String(
@@ -397,13 +408,20 @@ struct TrioOnWatchPhoneStatus: Equatable {
                 comment: "Take Back confirmation while the watch is reachable"
             )
         case .watchUnreachable:
-            return (patch ? String(
-                localized: "Take back your pump from Apple Watch? Do this if your watch is off, lost or out of battery. If your watch is still running, end Trio on Watch there as soon as you can: with a patch, your watch may not notice right away that it no longer has the pump.",
-                comment: "Take Back confirmation while the watch isn't reachable"
-            ) : String(
-                localized: "Take back your pump from Apple Watch? Do this if your watch is off, lost or out of battery. If your watch is still running, it stops when it next reaches your pod.",
-                comment: "Take Back confirmation while the watch isn't reachable"
-            ))
+            return kind.text(
+                pod: String(
+                    localized: "Take back your pump from Apple Watch? Do this if your watch is off, lost or out of battery. If your watch is still running, it stops when it next reaches your pod.",
+                    comment: "Take Back confirmation while the watch isn't reachable"
+                ),
+                patch: String(
+                    localized: "Take back your pump from Apple Watch? Do this if your watch is off, lost or out of battery. If your watch is still running, end Trio on Watch there as soon as you can: with a patch, your watch may not notice right away that it no longer has the pump.",
+                    comment: "Take Back confirmation while the watch isn't reachable"
+                ),
+                pump: String(
+                    localized: "Take back your pump from Apple Watch? Do this if your watch is off, lost or out of battery. If your watch is still running, end Trio on Watch there as soon as you can: your watch may not notice right away that it no longer has the pump.",
+                    comment: "Take Back confirmation while the watch isn't reachable"
+                )
+            )
         case .startUnconfirmed:
             return String(
                 localized: "Your watch didn't confirm the start. Take back your pump on this iPhone?",
@@ -463,7 +481,7 @@ struct TrioOnWatchPhoneStatus: Equatable {
             podRefusesSessions: refuses
         )
         var withPump = updated
-        withPump.pumpIsPatch = pump?.pluginIdentifier == "Medtrum"
+        withPump.pumpKind = WatchLoanPumpKind(pluginIdentifier: pump?.pluginIdentifier)
         withPump.podReleasedAtHome = releasedAtHome && pump?.refusesSessions != true
         withPump.watchAppInstalled = session?.isPaired == true && session?.isWatchAppInstalled == true
         withPump.watchLoopStatus = watchLoopStatus
@@ -543,12 +561,12 @@ enum TrioOnWatchPhoneStart {
         answer: Answer?,
         phase: TrioOnWatchPhoneStatus.Phase,
         elapsed: TimeInterval,
-        patch: Bool
+        kind: WatchLoanPumpKind
     ) -> Stage {
         guard let answer else { return .handingOver }
         switch answer {
         case let .refused(reason):
-            return .failed(refusalText(reason, patch: patch))
+            return .failed(refusalText(reason, kind: kind))
         case .watchAsleep:
             return .failed(String(
                 localized: "Open Trio on your watch, then drag again.",
@@ -581,12 +599,19 @@ enum TrioOnWatchPhoneStart {
             ))
         case .takingBack,
              .takingBackStuck:
-            return .failed(patch ? String(
-                localized: "Your watch couldn't take over, so your iPhone is taking the patch back.",
-                comment: "Drag-to-watch Start: the watch rejected the grant"
-            ) : String(
-                localized: "Your watch couldn't take over, so your iPhone is taking the pod back.",
-                comment: "Drag-to-watch Start: the watch rejected the grant"
+            return .failed(kind.text(
+                pod: String(
+                    localized: "Your watch couldn't take over, so your iPhone is taking the pod back.",
+                    comment: "Drag-to-watch Start: the watch rejected the grant"
+                ),
+                patch: String(
+                    localized: "Your watch couldn't take over, so your iPhone is taking the patch back.",
+                    comment: "Drag-to-watch Start: the watch rejected the grant"
+                ),
+                pump: String(
+                    localized: "Your watch couldn't take over, so your iPhone is taking the pump back.",
+                    comment: "Drag-to-watch Start: the watch rejected the grant"
+                )
             ))
         case .unreadable:
             return .failed(String(
@@ -596,7 +621,7 @@ enum TrioOnWatchPhoneStart {
         }
     }
 
-    static func refusalText(_ reason: LoanRefusal, patch: Bool) -> String {
+    static func refusalText(_ reason: LoanRefusal, kind: WatchLoanPumpKind) -> String {
         switch reason {
         case .notClosedLoop:
             return String(localized: "Turn on Closed Loop to start Trio on Watch.", comment: "Drag-to-watch Start refusal")
@@ -622,12 +647,19 @@ enum TrioOnWatchPhoneStart {
                 comment: "Drag-to-watch Start refusal"
             )
         case .pumpStatusStale:
-            return patch ? String(
-                localized: "Your iPhone hasn't heard from your patch recently. Keep it close and try again.",
-                comment: "Drag-to-watch Start refusal"
-            ) : String(
-                localized: "Your iPhone hasn't heard from your pod recently. Keep it close and try again.",
-                comment: "Drag-to-watch Start refusal"
+            return kind.text(
+                pod: String(
+                    localized: "Your iPhone hasn't heard from your pod recently. Keep it close and try again.",
+                    comment: "Drag-to-watch Start refusal"
+                ),
+                patch: String(
+                    localized: "Your iPhone hasn't heard from your patch recently. Keep it close and try again.",
+                    comment: "Drag-to-watch Start refusal"
+                ),
+                pump: String(
+                    localized: "Your iPhone hasn't heard from your pump recently. Keep it close and try again.",
+                    comment: "Drag-to-watch Start refusal"
+                )
             )
         case .indefiniteOverride:
             return String(

@@ -96,23 +96,30 @@ enum HandOffStage: Equatable {
                 comment: "Watch End refused: the phone didn't answer"
             ))
         }
-        if let alert = status.lastAlert, let text = TrioOnWatchStatus.outcomeText(alert, patch: status.pumpIsPatch) {
+        if let alert = status.lastAlert, let text = TrioOnWatchStatus.outcomeText(alert, kind: status.pumpKind) {
             return .failed(text)
         }
         if case let .stopped(reason) = status.phase {
-            return .failed(TrioOnWatchStatus.stopReason(reason, patch: status.pumpIsPatch))
+            return .failed(TrioOnWatchStatus.stopReason(reason, kind: status.pumpKind))
         }
         switch (kind, status.phase) {
         case (.start, .inControl):
             return .succeeded(String(localized: "Your watch is in control.", comment: "Watch Start succeeded"))
         case (.start, .waitingForReading) where status.pumpAdopted:
             // control has moved, as the phone's Start card says; the first loop comes with the next reading
-            return .succeeded(status.pumpIsPatch ? String(
-                localized: "Your watch has your patch. It starts looping with its next sensor reading.",
-                comment: "Watch Start succeeded, before the first reading"
-            ) : String(
-                localized: "Your watch has your pod. It starts looping with its next sensor reading.",
-                comment: "Watch Start succeeded, before the first reading"
+            return .succeeded(status.pumpKind.text(
+                pod: String(
+                    localized: "Your watch has your pod. It starts looping with its next sensor reading.",
+                    comment: "Watch Start succeeded, before the first reading"
+                ),
+                patch: String(
+                    localized: "Your watch has your patch. It starts looping with its next sensor reading.",
+                    comment: "Watch Start succeeded, before the first reading"
+                ),
+                pump: String(
+                    localized: "Your watch has your pump. It starts looping with its next sensor reading.",
+                    comment: "Watch Start succeeded, before the first reading"
+                )
             ))
         case (.start, .waitingForReading):
             return .working(

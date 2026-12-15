@@ -134,12 +134,12 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     @ObservationIgnored private(set) var pump: LoanPump?
     @ObservationIgnored private var pumpDelegate: WatchLoanPumpDelegate
     @ObservationIgnored private(set) var snapshot: WatchLoanSnapshot? {
-        didSet { alerts.pumpIsPatch = Self.isPatch(snapshot) }
+        didSet { alerts.pumpKind = Self.pumpKind(snapshot) }
     }
 
-    /// A Medtrum patch, as the grant names the pump.
-    static func isPatch(_ snapshot: WatchLoanSnapshot?) -> Bool {
-        snapshot?.versions.pumpManager == "Medtrum"
+    /// As the grant names the pump.
+    static func pumpKind(_ snapshot: WatchLoanSnapshot?) -> WatchLoanPumpKind {
+        WatchLoanPumpKind(pluginIdentifier: snapshot?.versions.pumpManager)
     }
 
     /// Commands written down before they were sent, until each outcome is known. Never overwritten: each command adds one.
@@ -220,7 +220,7 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
         intents = saved.intents
         inbox = saved.inbox ?? WatchLoanInbox()
         snapshot = saved.snapshot
-        alerts.pumpIsPatch = Self.isPatch(saved.snapshot)
+        alerts.pumpKind = Self.pumpKind(saved.snapshot)
         loop.lastCycleAt = cycleInfo.lastCycleAt
         loop.lastConfirmedCycleAt = cycleInfo.lastConfirmedCycleAt
     }
@@ -667,7 +667,7 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     }
 
     func issueKitAlert(_ alert: Alert) async {
-        alerts.postKitAlert(alert, line: WatchLoanAlerts.podNeedsPhone(patch: alerts.pumpIsPatch), now: env.now())
+        alerts.postKitAlert(alert, line: WatchLoanAlerts.podNeedsPhone(kind: alerts.pumpKind), now: env.now())
     }
 
     /// The sensor's own alerts, while the watch reads it: with the phone away nothing else tells the user (G-R2).

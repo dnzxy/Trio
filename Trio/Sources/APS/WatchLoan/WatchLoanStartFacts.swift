@@ -9,10 +9,40 @@ struct WatchLoanStartFacts: Codable, Equatable {
     var tempTarget: WatchLoanSnapshot.Adjustment?
     var podEndsAt: Date?
     var sensorEndsAt: Date?
-    /// The phone's pump is a Medtrum patch. Nil from a phone build that doesn't send it.
-    var pumpIsPatch: Bool? = nil
+    /// Nil from a phone build that doesn't send it.
+    var pumpKind: WatchLoanPumpKind? = nil
 
     static func isQuery(_ payload: [String: Any]) -> Bool {
         payload[queryKey] != nil
+    }
+}
+
+/// What the loan's texts call the pump. Each kind has its own wording: a pod stops when another device takes it,
+/// and a patch or a pump may not.
+enum WatchLoanPumpKind: String, Codable {
+    case pod
+    case patch
+    case pump
+
+    /// From a pump manager's `pluginIdentifier`. With none, a pod.
+    init(pluginIdentifier: String?) {
+        switch pluginIdentifier {
+        case nil: self = .pod
+        case "Medtrum": self = .patch
+        case let identifier? where identifier.hasPrefix("Omni"): self = .pod
+        default: self = .pump
+        }
+    }
+
+    func text(
+        pod: @autoclosure () -> String,
+        patch: @autoclosure () -> String,
+        pump: @autoclosure () -> String
+    ) -> String {
+        switch self {
+        case .pod: return pod()
+        case .patch: return patch()
+        case .pump: return pump()
+        }
     }
 }
