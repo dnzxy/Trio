@@ -174,7 +174,14 @@ extension TrioRemoteControl {
 
         var pending: RemoteTreatmentGuard.InFlightBolus?
         if let units = steps.compactMap(\.bolusUnits).first {
-            let bolus = RemoteTreatmentGuard.InFlightBolus(date: Date(), units: units, syncIdentifier: nil)
+            // in the pump's steps, as the watch gives it and the phone's history will show it
+            let rounded = Self.pendingBolusUnits(
+                requested: units,
+                roundToSupportedVolume: apsManager.pumpManager.map { pump in
+                    { pump.roundToSupportedBolusVolume(units: $0) }
+                }
+            )
+            let bolus = RemoteTreatmentGuard.InFlightBolus(date: Date(), units: rounded, syncIdentifier: nil)
             pendingRemoteBolus = bolus
             pending = bolus
         }
