@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import UIKit
 
 /// Remote commands while Trio on Watch holds the pump.
 ///
@@ -37,8 +38,13 @@ extension TrioRemoteControl.CommandType {
 extension TrioRemoteControl {
     /// A meal's carbs this far from now count as "now": the watch books them with the bolus in one step.
     static let watchMealNowTolerance: TimeInterval = 5 * 60
+    /// A meal bolus that waits for its carbs to be saved first is dropped when that took longer: the decision to give
+    /// it was made on what was known when the command came.
+    static let watchMealBolusMaxWait: TimeInterval = 60
 
-    /// Hands a treatment command to the watch and answers the sender with what the watch did.
+    /// Checks the command, then hands it to the watch. The push that brought it gets its answer right away ("sent to
+    /// Apple Watch"); the watch's answer follows as a second notice, under a background task, since iOS gives a push
+    /// about 30 s and the watch may take minutes to answer.
     @MainActor func relayToWatch(_ payload: CommandPayload) async {
         guard let requests = TrioApp.resolver.resolve(WatchRequestCenter.self) else {
             await logError("Trio on Watch is running, and its requests can't be sent from this iPhone.", payload: payload)
@@ -56,7 +62,7 @@ extension TrioRemoteControl {
                 await logError(rejection, payload: payload)
                 return
             }
-            await sendToWatch(.bolus(units: units, carbs: 0), payload: payload, requests: requests)
+            await start([.bolus(units: units, carbs: 0)], payload: payload, requests: requests)
 
         case .meal:
             await relayMealToWatch(payload, requests: requests)
@@ -70,7 +76,7 @@ extension TrioRemoteControl {
                 await logError("Command rejected: no override preset named \"\(name)\".", payload: payload)
                 return
             }
-            await sendToWatch(.startAdjustment(.override, presetID: presetID), payload: payload, requests: requests, presetName: name)
+            await start([.startAdjustment(.override, presetID: presetID)], payload: payload, requests: requests, presetName: name)
 
         case .tempTarget:
             guard let target = payload.target, let duration = payload.duration else {
@@ -85,18 +91,18 @@ extension TrioRemoteControl {
                 )
                 return
             }
-            await sendToWatch(
-                .startAdjustment(.tempTarget, presetID: preset.id),
+            await start(
+                [.startAdjustment(.tempTarget, presetID: preset.id)],
                 payload: payload,
                 requests: requests,
                 presetName: preset.name
             )
 
         case .cancelOverride:
-            await sendToWatch(.cancelOverride, payload: payload, requests: requests)
+            await start([.cancelOverride], payload: payload, requests: requests)
 
         case .cancelTempTarget:
-            await sendToWatch(.cancelTempTarget, payload: payload, requests: requests)
+            await start([.cancelTempTarget], payload: payload, requests: requests)
 
         default:
             await logError(
@@ -108,7 +114,7 @@ extension TrioRemoteControl {
     }
 
     /// Carbs, with a bolus when one came along. Fat and protein the watch doesn't take, so the whole meal is refused
-    /// rather than half of it booked.
+    /// rather than half of it booked. The limits are this phone's, as for a meal it would store (`handleMealCommand`).
     @MainActor private func relayMealToWatch(_ payload: CommandPayload, requests: WatchRequestCenter) async {
         if (payload.fat ?? 0) > 0 || (payload.protein ?? 0) > 0 {
             await logError(
@@ -123,6 +129,14 @@ extension TrioRemoteControl {
             await logError("Command rejected: no carbs and no bolus.", payload: payload)
             return
         }
+        let maxCarbs = TrioApp.resolver.resolve(SettingsManager.self)?.settings.maxCarbs ?? 0
+        if grams > maxCarbs {
+            await logError(
+                "Command rejected: carbs amount (\(grams)g) exceeds the maximum allowed (\(maxCarbs)g).",
+                payload: payload
+            )
+            return
+        }
         if let rejection = await watchTreatmentGuardRejection(payload, bolusAmount: units > 0 ? units : nil, checkCarbs: grams > 0) {
             await logError(rejection, payload: payload)
             return
@@ -130,54 +144,105 @@ extension TrioRemoteControl {
 
         let now = Date()
         let at = payload.scheduledTime.map { Date(timeIntervalSince1970: $0) } ?? now
-        guard units > 0 else {
-            await sendToWatch(.carbs(grams: grams, at: at), payload: payload, requests: requests)
-            return
-        }
-        if abs(at.timeIntervalSince(now)) <= Self.watchMealNowTolerance {
+        if units <= 0 {
+            await start([.carbs(grams: grams, at: at)], payload: payload, requests: requests)
+        } else if grams <= 0 {
+            await start([.bolus(units: units, carbs: 0)], payload: payload, requests: requests)
+        } else if abs(at.timeIntervalSince(now)) <= Self.watchMealNowTolerance {
             // the watch books both in one step, as its own Bolus button does
-            await sendToWatch(.bolus(units: units, carbs: grams), payload: payload, requests: requests)
-            return
+            await start([.bolus(units: units, carbs: grams)], payload: payload, requests: requests)
+        } else {
+            // carbs at another time: those first, then the bolus alone, only once the carbs are saved
+            await start([.carbs(grams: grams, at: at), .bolus(units: units, carbs: 0)], payload: payload, requests: requests)
         }
-        // carbs at another time: those first, then the bolus alone, only once the carbs are saved
-        guard grams > 0 else {
-            await sendToWatch(.bolus(units: units, carbs: 0), payload: payload, requests: requests)
-            return
-        }
-        let carbsResult = await requests.send(.carbs(grams: grams, at: at))
-        guard carbsResult == .answered(.done) else {
-            await answer(carbsResult, for: .carbs(grams: grams, at: at), payload: payload)
-            return
-        }
-        await sendToWatch(.bolus(units: units, carbs: 0), payload: payload, requests: requests, carbsSaved: true)
     }
 
-    @MainActor private func sendToWatch(
-        _ treatment: WatchLoanTreatment,
+    /// Sends `steps` one after another, each only once the one before is done. A bolus among them is pending for
+    /// the phone's remote treatment guard from now (`pendingRemoteBolus`), as one this phone gives is, so a second
+    /// command that didn't know of it is stopped; it stays pending unless the watch refused it or it was never sent.
+    @MainActor private func start(
+        _ steps: [WatchLoanTreatment],
         payload: CommandPayload,
         requests: WatchRequestCenter,
-        presetName: String? = nil,
-        carbsSaved: Bool = false
+        presetName: String? = nil
     ) async {
-        guard requests.canSend(treatment) else {
-            await logError(
-                carbsSaved
-                    ? "Carbs were saved on the watch, but it is still working on an earlier bolus. The bolus was not sent."
-                    : "Trio on Watch is still working on an earlier request. Nothing new was sent.",
-                payload: payload
-            )
+        guard let first = steps.first else { return }
+        guard requests.canSend(first) else {
+            await logError("Trio on Watch is still working on an earlier request. Nothing new was sent.", payload: payload)
             return
         }
-        if case .bolus = treatment, let returnInfo = payload.returnNotification {
+
+        var pending: RemoteTreatmentGuard.InFlightBolus?
+        if let units = steps.compactMap(\.bolusUnits).first {
+            let bolus = RemoteTreatmentGuard.InFlightBolus(date: Date(), units: units, syncIdentifier: nil)
+            pendingRemoteBolus = bolus
+            pending = bolus
+        }
+
+        if let returnInfo = payload.returnNotification {
             await RemoteNotificationResponseManager.shared.sendResponseNotification(
                 to: returnInfo,
                 commandType: payload.commandType,
                 success: true,
-                message: "Sending bolus to Apple Watch..."
+                message: "Sent to Apple Watch, waiting for its answer..."
             )
         }
-        let result = await requests.send(treatment, presetName: presetName)
-        await answer(result, for: treatment, payload: payload, carbsSaved: carbsSaved)
+
+        // the push's handler returns now; the watch's answer comes under a background task, ended when iOS ends the
+        // time it gives (the answer then goes out when Trio runs again: the watch's reply wakes it)
+        let background = WatchRelayBackgroundTask()
+        Task { @MainActor in
+            defer { background.end() }
+            var carbsSaved = false
+            var startedAt = Date()
+            for (index, step) in steps.enumerated() {
+                if index > 0 {
+                    guard Date().timeIntervalSince(startedAt) <= Self.watchMealBolusMaxWait else {
+                        if let pending { self.clearPendingRemoteBolus(pending) }
+                        await self.logError(
+                            "Carbs were saved. The bolus was not sent: saving the carbs on Apple Watch took too long. Check Trio before sending it again.",
+                            payload: payload
+                        )
+                        return
+                    }
+                    guard requests.canSend(step) else {
+                        if let pending { self.clearPendingRemoteBolus(pending) }
+                        await self.logError(
+                            "Carbs were saved. The bolus was not sent: Apple Watch is still working on an earlier bolus.",
+                            payload: payload
+                        )
+                        return
+                    }
+                }
+                startedAt = Date()
+                let result = await requests.send(step, presetName: presetName)
+                if step.bolusUnits != nil, let pending, !Self.keepsPendingWatchBolus(after: result) {
+                    self.clearPendingRemoteBolus(pending)
+                }
+                let isLast = index == steps.count - 1
+                if isLast || result != .answered(.done) {
+                    if !isLast, let pending { self.clearPendingRemoteBolus(pending) }
+                    await self.answer(result, for: step, payload: payload, carbsSaved: carbsSaved)
+                    return
+                }
+                if case .carbs = step { carbsSaved = true }
+            }
+        }
+    }
+
+    /// A relayed bolus stays pending for the guard when the watch gave it or may have: until the phone's history has
+    /// it from the watch's records.
+    static func keepsPendingWatchBolus(after result: WatchRequestCenter.Result?) -> Bool {
+        switch result {
+        case .answered(.done),
+             .answered(.unconfirmed),
+             .noAnswer:
+            return true
+        case .answered(.refused),
+             .notSent,
+             .none:
+            return false
+        }
     }
 
     /// The watch's answer, worded for the sender. An unanswered bolus is "may have been given": never "not given".
@@ -257,5 +322,30 @@ extension TrioRemoteControl {
                     return (id, preset.name ?? "Temp target")
                 }
         }
+    }
+}
+
+extension WatchLoanTreatment {
+    /// The insulin of a bolus step; nil for anything else.
+    var bolusUnits: Decimal? {
+        if case let .bolus(units, _) = self, units > 0 { return units }
+        return nil
+    }
+}
+
+/// One background task, ended once: by the relay when it is done, or by iOS's expiration, whichever comes first.
+@MainActor private final class WatchRelayBackgroundTask {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Remote command to Apple Watch") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
