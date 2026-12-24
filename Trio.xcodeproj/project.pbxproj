@@ -418,6 +418,7 @@
 				Sources/APS/WatchLoan/WatchLoan.swift,
 				Sources/APS/WatchLoan/WatchLoanAudit.swift,
 				Sources/APS/WatchLoan/WatchLoanMessage.swift,
+				Sources/APS/WatchLoan/WatchLoanNightscout.swift,
 				Sources/APS/WatchLoan/WatchLoanRecords.swift,
 				Sources/APS/WatchLoan/WatchLoanSnapshot.swift,
 				Sources/APS/WatchLoan/WatchLoanStartFacts.swift,

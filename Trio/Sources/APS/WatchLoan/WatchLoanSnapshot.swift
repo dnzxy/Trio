@@ -84,6 +84,17 @@ struct WatchLoanSnapshot: Codable {
     var tempTargetPresets: [TempTargetPreset] = []
     /// The phone's override presets, for the watch to start one.
     var overridePresets: [OverridePreset] = []
+    /// Nightscout, for Trio on Watch's own uploads while it holds the pump (`WatchLoanNightscout`): the site and the
+    /// SHA-1 of its API secret, as the watch's own reading upload gets them. Nil when the phone doesn't upload, and
+    /// from a phone build that doesn't send it.
+    var nightscout: NightscoutAccess? = nil
+
+    struct NightscoutAccess: Codable, Equatable {
+        var url: URL
+        var secretHash: String
+        /// The phone uploads readings ("Upload Glucose"); doses, carbs and loops go whenever it uploads at all.
+        var uploadGlucose: Bool
+    }
 
     /// An override preset as the phone stores it; started, oref reads `state` with `enabled` set.
     struct OverridePreset: Codable {

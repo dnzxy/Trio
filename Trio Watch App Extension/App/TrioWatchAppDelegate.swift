@@ -19,6 +19,19 @@ final class TrioWatchAppDelegate: NSObject, WKApplicationDelegate {
             DispatchQueue.main.async { self.handle(backgroundTasks) }
             return
         }
+        // Trio on Watch's Nightscout uploads run in a background URLSession; its news wakes the app with these, which
+        // are completed once the session has delivered it
+        var backgroundTasks = backgroundTasks
+        for case let task as WKURLSessionRefreshBackgroundTask in backgroundTasks {
+            backgroundTasks.remove(task)
+            // completed when the session is done, or at the latest when watchOS ends the time it gave
+            task.expirationHandler = { [weak self, weak task] in
+                let expire = { if let task { self?.complete(task) } }
+                if Thread.isMainThread { expire() } else { DispatchQueue.main.sync(execute: expire) }
+            }
+            WatchLoanNightscoutUploader.shared.handleSessionEvents(task) { [weak self] in self?.complete(task) }
+        }
+        guard !backgroundTasks.isEmpty else { return }
         // while Trio on Watch reads the sensor, its wakes are held until the loop cycle they start has finished
         if WatchLoanRuntime.ownsSensor {
             WatchBackgroundTasks.shared.handle(backgroundTasks)

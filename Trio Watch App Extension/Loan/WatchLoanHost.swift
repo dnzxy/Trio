@@ -849,6 +849,8 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
             let files = env.files
             try await WatchLoanFiles.io { try files.write(data, to: .snapshot) }
             snapshot = decoded
+            // Nightscout for the watch's own uploads while it holds the pump; nil when the phone doesn't upload
+            WatchLoanNightscoutUploader.shared.setAccess(decoded.nightscout)
         } catch {
             WatchLogger.shared.warning(.loop, "Grant snapshot can't be read or saved", error: error)
             snapshot = nil

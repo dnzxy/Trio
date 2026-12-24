@@ -1,5 +1,6 @@
 import Combine
 import CoreData
+import CryptoKit
 import Foundation
 import G6SensorKit
 import G7SensorKit
@@ -29,6 +30,7 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
     @Injected() private var adjustmentManager: AdjustmentManager!
     @Injected() private var tempTargetStorage: TempTargetsStorage!
     @Injected() private var overrideStorage: OverrideStorage!
+    @Injected() private var keychain: Keychain!
 
     private let resolver: Resolver
     private let makeContext: () -> NSManagedObjectContext
@@ -191,8 +193,21 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
             smoothingWindow: settings.smoothGlucose ? try await fetchGlucoseManager.smoothingWindow() : [],
             smootherState: settings.smoothGlucose ? BaseFetchGlucoseManager.smootherState() : nil,
             tempTargetPresets: try await tempTargetPresets(),
-            overridePresets: try await overridePresets()
+            overridePresets: try await overridePresets(),
+            nightscout: nightscoutAccess(settings)
         )
+    }
+
+    /// The watch uploads to Nightscout itself while it holds the pump, when this phone uploads: the site and the SHA-1
+    /// of the API secret, as the watch's own reading upload gets them (`AppleWatchManager.watchNightscoutCredentials`).
+    private func nightscoutAccess(_ settings: TrioSettings) -> WatchLoanSnapshot.NightscoutAccess? {
+        guard settings.isUploadEnabled,
+              let urlString = keychain.getValue(String.self, forKey: NightscoutConfig.Config.urlKey),
+              let url = URL(string: urlString), url.host != nil,
+              let secret = keychain.getValue(String.self, forKey: NightscoutConfig.Config.secretKey), !secret.isEmpty
+        else { return nil }
+        let hash = Insecure.SHA1.hash(data: Data(secret.utf8)).map { String(format: "%02hhx", $0) }.joined()
+        return WatchLoanSnapshot.NightscoutAccess(url: url, secretHash: hash, uploadGlucose: settings.uploadGlucose)
     }
 
     private func overridePresets() async throws -> [WatchLoanSnapshot.OverridePreset] {
