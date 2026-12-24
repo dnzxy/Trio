@@ -7,6 +7,7 @@ class TrioRemoteControl: Injectable {
     static var shared: TrioRemoteControl { TrioApp.resolver.resolve(TrioRemoteControl.self)! }
 
     @Injected() internal var tempTargetsStorage: TempTargetsStorage!
+    @Injected() internal var overrideStorage: OverrideStorage!
     @Injected() internal var carbsStorage: CarbsStorage!
     @Injected() internal var nightscoutManager: NightscoutManager!
     @Injected() internal var adjustmentManager: AdjustmentManager!
@@ -141,13 +142,19 @@ class TrioRemoteControl: Injectable {
 
         debug(.remote, "Command authenticated, sent \(Int(timeDifference)) s ago")
 
-        // the watch doesn't receive what this phone stores, so nothing is accepted until the loan ends (G-8)
+        // the watch doesn't receive what this phone stores (G-8): while it holds the pump, a treatment command goes to
+        // the watch through the same relay as this phone's own screens, and the rest waits until the loan ends
         guard watchLoanGate.phoneMayCommandPump else {
-            await logError(
-                "Trio on Watch is running. Remote commands are paused until it ends.",
-                payload: commandPayload,
-                ack: RemoteCommandAck(commandId: commandPayload.commandId, mealId: commandPayload.mealId, result: .rejected)
-            )
+            guard commandPayload.commandType.goesToWatchDuringLoan else {
+                await logError(
+                    "Trio on Watch is running. This remote command waits until it ends.",
+                    payload: commandPayload,
+                    ack: RemoteCommandAck(commandId: commandPayload.commandId, mealId: commandPayload.mealId, result: .rejected)
+                )
+                return
+            }
+            guard commandPayload.commandType.hasOwnReplayGuard || markFirstHandling(of: commandPayload, at: Date()) else { return }
+            await relayToWatch(commandPayload)
             return
         }
 
