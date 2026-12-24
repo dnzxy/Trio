@@ -685,6 +685,7 @@ extension WatchLoanHost {
         WatchLoanNightscoutUploader.shared.upload(WatchLoanNightscout.deviceStatus(
             determination: determination,
             enacted: enacted,
+            units: snapshot?.bolusCalculator.units ?? .mgdL,
             at: status.at,
             iob: status.iob,
             reservoir: status.reservoirAboveReadingLimit ? nil : status.reservoir,

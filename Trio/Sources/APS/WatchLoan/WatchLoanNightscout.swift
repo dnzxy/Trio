@@ -43,7 +43,9 @@ enum WatchLoanNightscout {
     /// `getCarbsNotYetUploadedToNightscout` would upload them once stored. Scheduled basal isn't uploaded (as on the
     /// phone); a running temp basal goes once it is finalized.
     static func treatments(from batch: WatchLoanRecordBatch) -> [Treatment] {
-        batch.pumpEvents.compactMap(treatment(for:)) + batch.carbs.compactMap(treatment(for:))
+        // only what the phone stores (`storablePumpEvents`), or its upload would never replace it
+        batch.pumpEvents.filter { !$0.dose.isMutable && !$0.raw.isEmpty }.compactMap(treatment(for:))
+            + batch.carbs.compactMap(treatment(for:))
     }
 
     static func treatment(for record: WatchLoanRecordBatch.PumpEventRecord) -> Treatment? {
@@ -52,17 +54,18 @@ enum WatchLoanNightscout {
         let id = record.newPumpEvent.dose?.syncIdentifier.flatMap { $0.isEmpty ? nil : $0 }
         switch dose.type {
         case .bolus:
-            // as `determineBolusEventType`: SMB (the kit's `automatic`, unset counts as automatic), external, else bolus
-            let eventType = dose.manuallyEntered ? "External Insulin" : (dose.automatic ?? true) ? "SMB" : "Bolus"
+            // as `determineBolusEventType`, in its order: SMB (the kit's `automatic`, unset counts as automatic), then
+            // external, else bolus
+            let eventType = (dose.automatic ?? true) ? "SMB" : dose.manuallyEntered ? "External Insulin" : "Bolus"
             return Treatment(
                 eventType: eventType,
                 createdAt: record.date,
-                insulin: Decimal(dose.deliveredUnits ?? dose.programmedUnits),
+                insulin: rounded(dose.deliveredUnits ?? dose.programmedUnits),
                 id: id
             )
         case .tempBasal:
             let minutes = Int((dose.endDate.timeIntervalSince(dose.startDate) / 60).rounded())
-            let rate = Decimal(dose.unitsPerHour)
+            let rate = rounded(dose.unitsPerHour)
             return Treatment(eventType: "Temp Basal", createdAt: record.date, duration: minutes, rate: rate, absolute: rate, id: id)
         case .suspend:
             return Treatment(eventType: "Note", createdAt: record.date, notes: "PumpSuspend")
@@ -71,6 +74,11 @@ enum WatchLoanNightscout {
         case .basal:
             return nil
         }
+    }
+
+    /// Doubles from the kit to three decimals, without a binary tail (1.2, not 1.19999…).
+    static func rounded(_ value: Double) -> Decimal {
+        Decimal(string: String(format: "%.3f", value)).map { NSDecimalNumber(decimal: $0).decimalValue } ?? Decimal(value)
     }
 
     static func treatment(for entry: CarbsEntry) -> Treatment? {
@@ -138,9 +146,13 @@ enum WatchLoanNightscout {
 
     static let deviceName = "Trio on Apple Watch"
 
+    /// As the phone's `performUploadDeviceStatus`: the suggestion's timestamp is its `deliverAt`, the enacted one's
+    /// the loop's time; for mmol/L users the target and guard values in mmol/L. (The phone also converts the values in
+    /// the reason text and adds TDD to it; the watch's reason stays as oref wrote it.)
     static func deviceStatus(
         determination: Determination,
         enacted: Bool,
+        units: GlucoseUnits,
         at: Date,
         iob: Decimal?,
         reservoir: Double?,
@@ -150,12 +162,23 @@ enum WatchLoanNightscout {
         version: String,
         watchBattery: Int?
     ) -> DeviceStatus {
-        DeviceStatus(
+        var shown = determination
+        if units == .mmolL {
+            shown.current_target = shown.current_target?.asMmolL
+            shown.minGuardBG = shown.minGuardBG?.asMmolL
+            shown.minPredBG = shown.minPredBG?.asMmolL
+            shown.threshold = shown.threshold?.asMmolL
+        }
+        var suggested = shown
+        suggested.timestamp = shown.deliverAt ?? at
+        var enactedDetermination = shown
+        enactedDetermination.timestamp = at
+        return DeviceStatus(
             device: deviceName,
             openaps: DeviceStatus.OpenAPS(
                 iob: iob.map { DeviceStatus.OpenAPS.IOB(iob: $0, timestamp: at) },
-                suggested: determination,
-                enacted: enacted ? determination : nil,
+                suggested: suggested,
+                enacted: enacted ? enactedDetermination : nil,
                 version: version,
                 dosingMode: dosingMode
             ),

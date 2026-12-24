@@ -106,11 +106,12 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
     }
 
     private func enqueue<Body: Encodable>(_ body: Body, path: String, access: WatchLoanSnapshot.NightscoutAccess, what: String) {
-        var components = URLComponents()
-        components.scheme = access.url.scheme
-        components.host = access.url.host
-        components.port = access.url.port
-        components.path = path
+        // under the site's own path, for a Nightscout hosted below one
+        guard var components = URLComponents(url: access.url, resolvingAgainstBaseURL: false) else { return }
+        let base = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = base + path
+        components.query = nil
+        components.fragment = nil
         guard let url = components.url else { return }
         do {
             let data = try JSONCoding.encoder.encode(body)

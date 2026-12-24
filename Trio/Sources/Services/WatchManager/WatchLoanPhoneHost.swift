@@ -295,8 +295,9 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
         if !replaced.isEmpty {
             let uploadedIDs = try await pumpHistoryStorage.deletePumpEvents(syncIdentifiers: replaced)
             info(.watch, "\(replaced.count) watch booking(s) replaced by the pump's own record")
+            // the watch may have uploaded a booking itself, under its sync identifier, before this phone did
             if let nightscoutManager = resolver.resolve(NightscoutManager.self) {
-                for id in uploadedIDs { await nightscoutManager.deleteInsulin(withID: id) }
+                for id in Set(uploadedIDs + replaced) { await nightscoutManager.deleteInsulin(withID: id) }
             }
         }
         let pumpEvents = batch.storablePumpEvents
