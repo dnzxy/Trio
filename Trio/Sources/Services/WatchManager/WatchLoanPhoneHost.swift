@@ -289,8 +289,14 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
             warning(.watch, "\(batch.pumpEvents.count - pumpEvents.count) unfinished or unidentified watch doses not stored")
         }
         if !pumpEvents.isEmpty {
-            // finalized rows are never purged by the phone driver's pending report
-            try await pumpHistoryStorage.storePumpEvents(pumpEvents, replacePendingEvents: false)
+            // finalized rows are never purged by the phone driver's pending report; stored under the pod's sync
+            // identifier, the id the watch uploads them with, so Nightscout keeps one entry per dose
+            try await pumpHistoryStorage.storePumpEvents(
+                pumpEvents,
+                replacePendingEvents: false,
+                coveredSince: nil,
+                idFromSyncIdentifier: true
+            )
         }
 
         let carbs = try await carbsNotStored(batch.carbs)

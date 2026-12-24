@@ -16,10 +16,14 @@ protocol PumpHistoryStorage {
     /// Returns the ids of purged events that were already uploaded to NS,
     /// so the caller can delete the now-withdrawn treatments remotely.
     /// `coveredSince` limits the purge to pending events inside the history window the pump manager requested.
+    /// - Parameter idFromSyncIdentifier: a new row's `id`, which Nightscout gets as the treatment's Trio id, is the
+    ///   dose's sync identifier instead of a new UUID. For the doses Trio on Watch reports: the watch uploads them
+    ///   under that id while it holds the pump, so this phone's later upload replaces them instead of adding a copy.
     @discardableResult func storePumpEvents(
         _ events: [NewPumpEvent],
         replacePendingEvents: Bool,
-        coveredSince: Date?
+        coveredSince: Date?,
+        idFromSyncIdentifier: Bool
     ) async throws -> [String]
     func storeExternalInsulinEvent(amount: Decimal, timestamp: Date) async
     /// Replaces the tagged bolus with `id` by `amount` at `timestamp`; 0 removes it. Returns the old row's id
@@ -34,7 +38,20 @@ protocol PumpHistoryStorage {
 
 extension PumpHistoryStorage {
     @discardableResult func storePumpEvents(_ events: [NewPumpEvent], replacePendingEvents: Bool) async throws -> [String] {
-        try await storePumpEvents(events, replacePendingEvents: replacePendingEvents, coveredSince: nil)
+        try await storePumpEvents(events, replacePendingEvents: replacePendingEvents, coveredSince: nil, idFromSyncIdentifier: false)
+    }
+
+    @discardableResult func storePumpEvents(
+        _ events: [NewPumpEvent],
+        replacePendingEvents: Bool,
+        coveredSince: Date?
+    ) async throws -> [String] {
+        try await storePumpEvents(
+            events,
+            replacePendingEvents: replacePendingEvents,
+            coveredSince: coveredSince,
+            idFromSyncIdentifier: false
+        )
     }
 }
 
@@ -80,7 +97,8 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
     @discardableResult func storePumpEvents(
         _ events: [NewPumpEvent],
         replacePendingEvents: Bool,
-        coveredSince: Date?
+        coveredSince: Date?,
+        idFromSyncIdentifier: Bool
     ) async throws -> [String] {
         let context = makeContext()
         context.name = "storePumpEvents"
@@ -146,7 +164,7 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                 }
 
                 let newPumpEvent = PumpEventStored(context: context)
-                newPumpEvent.id = UUID().uuidString
+                newPumpEvent.id = idFromSyncIdentifier ? (syncIdentifier ?? UUID().uuidString) : UUID().uuidString
                 // restrict entry to now or past
                 newPumpEvent.timestamp = min(event.date, Date())
                 newPumpEvent.type = storedType.rawValue
