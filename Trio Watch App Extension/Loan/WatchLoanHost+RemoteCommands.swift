@@ -277,8 +277,14 @@ extension WatchLoanHost {
 
     /// The phone has the command (`WatchLoanRemoteCommandSeen`): the copy straight from the sender is left to it.
     func remoteCommandSeenByPhone(_ key: String) async {
-        if case .claimed = await claimRemoteCommand(key, via: .phone) {
+        switch await claimRemoteCommand(key, via: .phone) {
+        case .claimed:
             WatchLogger.shared.debug(.treatments, "Remote command: the iPhone has it")
+        case .taken:
+            break
+        case .notSaved:
+            // a relaunch would forget it: until then copies straight from the sender are left to the phone
+            remoteLedgerUnreadable = true
         }
     }
 

@@ -219,8 +219,8 @@ enum WatchLoanRemoteGuard {
         var carbs: [Item]
         /// When the phone started recording `_id`s for this site (`NightscoutObjectIdCache.firstRecordedAt`).
         var markerRuleStart: Date?
-        /// The phone's "upload to Nightscout" setting, as its guard reads it.
-        var isUploadEnabled: Bool
+        /// The phone's "upload to Nightscout" setting, as its guard reads it; nil (an earlier build) counts as on.
+        var isUploadEnabled: Bool?
         var takenAt: Date
     }
 
