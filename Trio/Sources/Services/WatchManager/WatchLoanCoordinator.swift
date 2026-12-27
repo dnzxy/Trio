@@ -354,6 +354,14 @@ actor WatchLoanCoordinator {
         return .answered(outcome)
     }
 
+    /// Tells the watch this phone has a remote command (`WatchLoanRemoteCommandSeen`): live when it can be, else queued.
+    func noteRemoteCommandSeen(_ key: String) {
+        guard case let .lent(epoch) = state,
+              let data = try? JSONEncoder().encode(WatchLoanRemoteCommandSeen(epoch: epoch, key: key))
+        else { return }
+        host.transport?.sendUrgent([WatchLoanWireKey.remoteCommandSeen: data])
+    }
+
     /// Asks the watch to stop the bolus that started at `startedAt`. Hidden on the phone once the watch confirms.
     func cancelWatchBolus(startedAt: Date) async -> TreatmentRelayResult {
         let result = await relay(.cancelBolus(startedAt: startedAt))

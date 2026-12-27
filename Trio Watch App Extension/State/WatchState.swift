@@ -465,6 +465,7 @@ import WidgetKit
     }
 
     func session(_: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        WatchLoanRuntime.notePhoneContact()
         handleIncomingWatchStatePayload(applicationContext)
     }
 

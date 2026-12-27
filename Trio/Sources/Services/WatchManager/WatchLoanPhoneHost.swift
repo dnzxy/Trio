@@ -220,10 +220,19 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
         func item(_ candidate: RemoteTreatmentGuard.Candidate) -> WatchLoanRemoteGuard.PhoneHistory.Item {
             .init(date: candidate.date, amount: candidate.amount, nightscoutId: candidate.nightscoutId, createdAt: candidate.createdAt)
         }
+        // with the pump's bolus in progress and the remote bolus not in the history yet, as the phone's guard counts them
+        let remote = TrioApp.resolver.resolve(TrioRemoteControl.self)
+        let bolusCandidates = RemoteTreatmentGuard.bolusCandidates(
+            stored: boluses,
+            pumpBolusInProgress: remote?.pumpBolusInProgress(),
+            pendingRemoteBolus: remote?.pendingRemoteBolus,
+            now: now
+        )
         return WatchLoanRemoteGuard.PhoneHistory(
-            boluses: boluses.map { item($0.candidate) },
+            boluses: bolusCandidates.map(item),
             carbs: carbs.map(item),
             markerRuleStart: objectIds.firstRecordedAt,
+            isUploadEnabled: settingsManager.settings.isUploadEnabled,
             takenAt: now
         )
     }

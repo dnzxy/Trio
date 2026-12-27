@@ -128,6 +128,12 @@ class TrioRemoteControl: Injectable {
             return
         }
 
+        // Trio on Watch may also have it straight from the sender: the watch then leaves that copy, as this phone
+        // handles it or has refused it
+        if !watchLoanGate.phoneMayCommandPump, let coordinator = TrioApp.resolver.resolve(WatchLoanCoordinator.self) {
+            await coordinator.noteRemoteCommandSeen(HandledRemoteCommands.key(of: commandPayload))
+        }
+
         let currentTime = Date().timeIntervalSince1970
         let timeDifference = currentTime - commandPayload.timestamp
 

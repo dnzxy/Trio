@@ -136,7 +136,13 @@ import Testing
     }
 
     private var history: WatchLoanRemoteGuard.PhoneHistory {
-        WatchLoanRemoteGuard.PhoneHistory(boluses: [], carbs: [], markerRuleStart: grant.addingTimeInterval(-86400), takenAt: grant)
+        WatchLoanRemoteGuard.PhoneHistory(
+            boluses: [],
+            carbs: [],
+            markerRuleStart: grant.addingTimeInterval(-86400),
+            isUploadEnabled: true,
+            takenAt: grant
+        )
     }
 
     private func loan(_ minutesBeforeSent: Double, _ units: Decimal, uploaded: Double? = nil) -> WatchLoanRemoteGuard.LoanRecord {
@@ -154,12 +160,13 @@ import Testing
         uploads: Bool = true,
         requested: Decimal = 1
     ) -> String? {
-        WatchLoanRemoteGuard.bolusRejection(
+        var history = history ?? self.history
+        history.isUploadEnabled = uploads
+        return WatchLoanRemoteGuard.bolusRejection(
             requested: requested,
             command: command,
-            history: history ?? self.history,
+            history: history,
             loanDoses: loan,
-            uploadsEnabled: uploads,
             now: now
         )
     }
@@ -188,14 +195,16 @@ import Testing
                 nightscoutId: id,
                 createdAt: grant.addingTimeInterval(-600)
             )
-            return WatchLoanRemoteGuard.PhoneHistory(boluses: [item], carbs: [], markerRuleStart: history.markerRuleStart, takenAt: grant)
+            var result = history
+            result.boluses = [item]
+            return result
         }
         #expect(bolus(command, history: phone(objectId(marker.addingTimeInterval(-60)))) == nil)
         #expect(bolus(command, history: phone(objectId(marker.addingTimeInterval(60)))) != nil)
-        // not uploaded at the grant, and the marker isn't well past it
+        // not uploaded at the grant: unknown, also once the marker is past it (the watch's own uploads move it on)
         #expect(bolus(command, history: phone(nil)) != nil)
-        let later = try self.command(marker: grant.addingTimeInterval(WatchLoanRemoteGuard.phoneUploadAllowance))
-        #expect(bolus(later, history: phone(nil)) == nil)
+        let later = try self.command(marker: grant.addingTimeInterval(600))
+        #expect(bolus(later, history: phone(nil)) != nil)
     }
 
     @Test("Without uploads, only the send-time rule, as on the phone") func uploadsOff() throws {
@@ -209,13 +218,24 @@ import Testing
         #expect(bolus(command, loan: [loan(-0.2, 0.1)], requested: 0.5) != nil)
     }
 
+    @Test("Without the phone's history (an older phone build), the marker rule counts everything") func noHistory() throws {
+        let command = try command(marker: sentAt.addingTimeInterval(-120))
+        let rejection = WatchLoanRemoteGuard.bolusRejection(
+            requested: 1,
+            command: command,
+            history: nil,
+            loanDoses: [loan(10, 0.5)],
+            now: now
+        )
+        #expect(rejection != nil)
+    }
+
     @Test("Carbs the sender didn't see stop a meal") func carbs() throws {
         let command = try command(marker: sentAt.addingTimeInterval(-120))
         let unseen = WatchLoanRemoteGuard.carbsRejection(
             command: command,
             history: history,
             loanCarbs: [loan(5, 20)],
-            uploadsEnabled: true,
             now: now
         )
         #expect(unseen?.contains("20 g") == true)
@@ -223,7 +243,6 @@ import Testing
             command: command,
             history: history,
             loanCarbs: [loan(20, 20, uploaded: 15)],
-            uploadsEnabled: true,
             now: now
         )
         #expect(seen == nil)

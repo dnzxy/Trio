@@ -745,6 +745,12 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     }
 
     private func receiveHeld(_ payload: [String: Any]) async -> Bool {
+        if let data = payload[WatchLoanWireKey.remoteCommandSeen] as? Data {
+            if let seen = try? JSONDecoder().decode(WatchLoanRemoteCommandSeen.self, from: data), seen.epoch == state.epoch {
+                await remoteCommandSeenByPhone(seen.key)
+            }
+            return true
+        }
         if let data = payload[WatchLoanWireKey.phoneReadings] as? Data {
             if let sent = try? WatchLoanPhoneReadings.decode(data), sent.epoch == state.epoch {
                 await receivePhoneReadings(sent.readings)

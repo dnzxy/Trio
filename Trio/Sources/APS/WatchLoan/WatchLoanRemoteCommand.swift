@@ -146,6 +146,12 @@ struct WatchLoanRemoteCommand: Decodable, Equatable {
     }
 }
 
+/// Phone to watch: the phone has a remote command (handled, passed on or refused), by its key.
+struct WatchLoanRemoteCommandSeen: Codable, Equatable {
+    var epoch: Int64
+    var key: String
+}
+
 /// Which remote commands the watch has had, and how it answered them. Persisted, so a relaunch keeps dropping the
 /// second copy. The first copy claims the key; the second is dropped (straight from the sender) or answered with the
 /// first one's outcome (passed on by the phone), which tells the phone whether the sender has that answer already.
@@ -190,15 +196,13 @@ struct WatchLoanRemoteLedger: Codable, Equatable {
 /// run on the watch with the same rules and wording: a bolus or carbs the sender can't have known of stop it.
 ///
 /// Its candidates are the phone's own boluses and carbs of the last 6 hours, with their Nightscout `_id`s, taken at the
-/// grant (`PhoneHistory`), and the loan's. The watch doesn't learn the `_id`s of the loan's records, so with the
-/// sender's marker one counts as not uploaded (unknown), unless the watch's own upload of it had finished a minute
-/// before the marker's server time. That is stricter than the phone, which knows the `_id`s of what it uploaded.
+/// grant (`PhoneHistory`), and the loan's. The watch doesn't learn `_id`s later, so with the sender's marker a phone
+/// record not uploaded at the grant stays unknown, and a loan record counts as not uploaded unless the watch's own
+/// upload of it had finished a minute before the marker's server time. That is stricter than the phone, which knows
+/// the `_id`s of what it uploaded since.
 enum WatchLoanRemoteGuard {
     /// Allowed difference between the watch's clock and the Nightscout server's.
     static let markerSkew: TimeInterval = 60
-    /// A phone record without an `_id` at the grant counts as uploaded once the marker is this much newer than the
-    /// grant: the phone uploads what it stores right away. Assumed, not reported back.
-    static let phoneUploadAllowance: TimeInterval = 5 * 60
 
     /// The phone's boluses and carbs at the grant, as its remote treatment guard reads them.
     struct PhoneHistory: Codable, Equatable {
@@ -210,10 +214,13 @@ enum WatchLoanRemoteGuard {
             var createdAt: Date
         }
 
+        /// With the pump's bolus in progress and the pending remote bolus (`RemoteTreatmentGuard.bolusCandidates`).
         var boluses: [Item]
         var carbs: [Item]
         /// When the phone started recording `_id`s for this site (`NightscoutObjectIdCache.firstRecordedAt`).
         var markerRuleStart: Date?
+        /// The phone's "upload to Nightscout" setting, as its guard reads it.
+        var isUploadEnabled: Bool
         var takenAt: Date
     }
 
@@ -228,21 +235,11 @@ enum WatchLoanRemoteGuard {
     static func candidates(
         phone: [PhoneHistory.Item],
         loan: [LoanRecord],
-        takenAt: Date?,
         marker: NightscoutObjectId?
     ) -> [RemoteTreatmentGuard.Candidate] {
-        let phoneCandidates = phone.map { item in
-            // not uploaded yet at the grant: uploaded by now when the marker is well past the grant
-            let assumedUploaded = item.nightscoutId == nil && marker.map { marker in
-                takenAt.map { marker.date >= $0.addingTimeInterval(phoneUploadAllowance) } ?? false
-            } == true
-            return RemoteTreatmentGuard.Candidate(
-                date: item.date,
-                amount: item.amount,
-                nightscoutId: assumedUploaded ? nil : item.nightscoutId,
-                // created before the marker rule: judged by the send time only, as on the phone
-                createdAt: assumedUploaded ? .distantPast : item.createdAt
-            )
+        // as the phone had them at the grant: one not uploaded then stays unknown under a marker
+        let phoneCandidates = phone.map {
+            RemoteTreatmentGuard.Candidate(date: $0.date, amount: $0.amount, nightscoutId: $0.nightscoutId, createdAt: $0.createdAt)
         }
         let loanCandidates = loan.map { record in
             // in Nightscout before the newest treatment the sender had seen: only the send-time rule
@@ -259,18 +256,15 @@ enum WatchLoanRemoteGuard {
         return phoneCandidates + loanCandidates
     }
 
-    static func context(
-        _ command: WatchLoanRemoteCommand,
-        history: PhoneHistory?,
-        uploadsEnabled: Bool,
-        now: Date
-    ) -> RemoteTreatmentGuard.Context {
-        RemoteTreatmentGuard.Context(
+    /// Without the phone's history (an older phone build) the marker rule counts everything not uploaded by the watch.
+    static func context(_ command: WatchLoanRemoteCommand, history: PhoneHistory?, now: Date) -> RemoteTreatmentGuard.Context {
+        let markerRuleStart: Date? = history == nil ? Date.distantPast : history?.markerRuleStart
+        return RemoteTreatmentGuard.Context(
             sendTime: Date(timeIntervalSince1970: command.timestamp),
             now: now,
             knownThroughId: command.knownThroughId,
-            isNightscoutUploadEnabled: uploadsEnabled,
-            markerRuleStart: history?.markerRuleStart
+            isNightscoutUploadEnabled: history?.isUploadEnabled ?? true,
+            markerRuleStart: markerRuleStart
         )
     }
 
@@ -279,16 +273,10 @@ enum WatchLoanRemoteGuard {
         command: WatchLoanRemoteCommand,
         history: PhoneHistory?,
         loanDoses: [LoanRecord],
-        uploadsEnabled: Bool,
         now: Date
     ) -> String? {
-        let context = context(command, history: history, uploadsEnabled: uploadsEnabled, now: now)
-        let candidates = candidates(
-            phone: history?.boluses ?? [],
-            loan: loanDoses,
-            takenAt: history?.takenAt,
-            marker: context.knownThrough
-        )
+        let context = context(command, history: history, now: now)
+        let candidates = candidates(phone: history?.boluses ?? [], loan: loanDoses, marker: context.knownThrough)
         return RemoteTreatmentGuard.evaluateBolus(requested: requested, boluses: candidates, context: context).rejectionMessage
     }
 
@@ -296,16 +284,10 @@ enum WatchLoanRemoteGuard {
         command: WatchLoanRemoteCommand,
         history: PhoneHistory?,
         loanCarbs: [LoanRecord],
-        uploadsEnabled: Bool,
         now: Date
     ) -> String? {
-        let context = context(command, history: history, uploadsEnabled: uploadsEnabled, now: now)
-        let candidates = candidates(
-            phone: history?.carbs ?? [],
-            loan: loanCarbs,
-            takenAt: history?.takenAt,
-            marker: context.knownThrough
-        )
+        let context = context(command, history: history, now: now)
+        let candidates = candidates(phone: history?.carbs ?? [], loan: loanCarbs, marker: context.knownThrough)
         return RemoteTreatmentGuard.evaluateCarbs(carbEntries: candidates, context: context).rejectionMessage
     }
 }

@@ -146,8 +146,11 @@ enum WatchLoanWireKey {
     static let recordsAck = "watchLoanRecordsAck"
     /// `WatchLoanPhoneReadings`: the phone's own sensor readings, for the ones the watch misses.
     static let phoneReadings = "watchLoanPhoneReadings"
+    /// `WatchLoanRemoteCommandSeen`: a remote command the phone handled or refused during the loan, so the watch drops
+    /// the copy the sender sent straight to it.
+    static let remoteCommandSeen = "watchLoanRemoteCommandSeen"
 
-    static let all = [message, snapshot, snapshotPartHeader, snapshotPart, records, recordsAck, phoneReadings]
+    static let all = [message, snapshot, snapshotPartHeader, snapshotPart, records, recordsAck, phoneReadings, remoteCommandSeen]
 
     /// Loan payloads go to the loan coordinator; every other watch message keeps its existing path.
     static func isLoanPayload(_ payload: [String: Any]) -> Bool {
