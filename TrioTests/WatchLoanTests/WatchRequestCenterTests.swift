@@ -14,7 +14,7 @@ import Testing
 
     private func make(_ watch: Watch) -> WatchRequestCenter {
         WatchRequestCenter(
-            relay: { treatment, arrived in
+            relay: { treatment, _, arrived in
                 await withCheckedContinuation { continuation in
                     watch.arrived = arrived
                     watch.sent.append(treatment)

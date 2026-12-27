@@ -1090,6 +1090,11 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
             WatchLogIngest.legacyRecords(from: logs).forEach(TrioLogger.sink.accept)
         }
 
+        if let token = userInfo[WatchMessageKeys.watchPushToken] as? String {
+            Self.storeWatchPushToken(token)
+            return
+        }
+
         if WatchLoanWireKey.isLoanPayload(userInfo) {
             forwardLoanPayload(userInfo)
             return

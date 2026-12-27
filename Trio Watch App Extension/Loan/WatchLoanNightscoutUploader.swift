@@ -22,6 +22,7 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
     private static let keychainAccount = "trio-on-watch"
     private static let uploadedBatchesKey = "WatchLoanNightscoutUploader.uploadedBatches"
     private static let lastDeviceStatusKey = "WatchLoanNightscoutUploader.lastDeviceStatus"
+    private static let treatmentsUploadedKey = "WatchLoanNightscoutUploader.treatmentsUploadedAt"
     private static let keptBatchIDs = 200
 
     private let lock = NSLock()
@@ -89,7 +90,13 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
         guard markUploaded(batch.batchID) else { return }
         let treatments = WatchLoanNightscout.treatments(from: batch)
         if !treatments.isEmpty {
-            enqueue(treatments, path: "/api/v1/treatments.json", access: access, what: "\(treatments.count) treatment(s)")
+            enqueue(
+                treatments,
+                path: "/api/v1/treatments.json",
+                access: access,
+                what: "\(treatments.count) treatment(s)",
+                batchID: batch.batchID
+            )
         }
         if access.uploadGlucose, !batch.glucose.isEmpty {
             enqueue(batch.glucose, path: "/api/v1/entries.json", access: access, what: "\(batch.glucose.count) reading(s)")
@@ -105,7 +112,14 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
         enqueue(status, path: "/api/v1/devicestatus.json", access: access, what: "device status")
     }
 
-    private func enqueue<Body: Encodable>(_ body: Body, path: String, access: WatchLoanSnapshot.NightscoutAccess, what: String) {
+    /// - Parameter batchID: for a batch's treatments: noted once Nightscout took them (`treatmentsUploadedAt`).
+    private func enqueue<Body: Encodable>(
+        _ body: Body,
+        path: String,
+        access: WatchLoanSnapshot.NightscoutAccess,
+        what: String,
+        batchID: UUID? = nil
+    ) {
         // under the site's own path, for a Nightscout hosted below one
         guard var components = URLComponents(url: access.url, resolvingAgainstBaseURL: false) else { return }
         let base = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
@@ -123,7 +137,7 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
             request.addValue(access.secretHash, forHTTPHeaderField: "api-secret")
             let task = session.uploadTask(with: request, fromFile: file)
             // the body file is removed once the task ends; the description names it and what it carries
-            task.taskDescription = file.lastPathComponent + "|" + what
+            task.taskDescription = [file.lastPathComponent, what, batchID?.uuidString].compactMap { $0 }.joined(separator: "|")
             task.resume()
             WatchLogger.shared.info(.data, "Nightscout: \(what) handed to the system for upload")
         } catch {
@@ -179,7 +193,7 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
     }
 
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let parts = (task.taskDescription ?? "").split(separator: "|", maxSplits: 1).map(String.init)
+        let parts = (task.taskDescription ?? "").split(separator: "|", maxSplits: 2).map(String.init)
         if let name = parts.first, !name.isEmpty {
             try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
         }
@@ -191,7 +205,30 @@ final class WatchLoanNightscoutUploader: NSObject, URLSessionDataDelegate, @unch
             WatchLogger.shared.warning(.data, "Nightscout: \(what) answered \(status) · \(pathSummary)")
         } else {
             WatchLogger.shared.info(.data, "Nightscout: \(what) uploaded · \(pathSummary)")
+            if parts.count > 2, let batchID = UUID(uuidString: parts[2]) { Self.noteTreatmentsUploaded(batchID, at: Date()) }
         }
+    }
+
+    /// When Nightscout took a batch's doses and carbs from the watch; nil when it hasn't (yet). For the remote
+    /// treatment guard (`WatchLoanRecordStore.remoteGuardRecords`).
+    static func treatmentsUploadedAt(_ batchID: UUID) -> Date? {
+        let uploaded = UserDefaults.standard.dictionary(forKey: treatmentsUploadedKey) as? [String: Double]
+        return uploaded?[batchID.uuidString].map(Date.init(timeIntervalSince1970:))
+    }
+
+    private static let uploadedLock = NSLock()
+
+    private static func noteTreatmentsUploaded(_ batchID: UUID, at date: Date) {
+        uploadedLock.lock()
+        defer { uploadedLock.unlock() }
+        var uploaded = UserDefaults.standard.dictionary(forKey: treatmentsUploadedKey) as? [String: Double] ?? [:]
+        uploaded[batchID.uuidString] = date.timeIntervalSince1970
+        // the newest are the ones still pending with the phone
+        if uploaded.count > keptBatchIDs {
+            let newest = uploaded.sorted { $0.value > $1.value }.prefix(keptBatchIDs)
+            uploaded = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+        UserDefaults.standard.set(uploaded, forKey: treatmentsUploadedKey)
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession _: URLSession) {

@@ -420,6 +420,7 @@
 				Sources/APS/WatchLoan/WatchLoanMessage.swift,
 				Sources/APS/WatchLoan/WatchLoanNightscout.swift,
 				Sources/APS/WatchLoan/WatchLoanRecords.swift,
+				Sources/APS/WatchLoan/WatchLoanRemoteCommand.swift,
 				Sources/APS/WatchLoan/WatchLoanSnapshot.swift,
 				Sources/APS/WatchLoan/WatchLoanStartFacts.swift,
 				Sources/APS/WatchLoan/WatchLoanState.swift,

@@ -19,6 +19,10 @@ final class WatchLoanRecordStore {
         var tempTargetChange: WatchLoanAdjustmentChange?
         /// Batches sent and not acknowledged yet; optional so records saved before it still load.
         var pending: [PendingBatch]? = nil
+        /// When a dose or carb entry (by record key) was in Nightscout, at the latest: the phone uploads what it takes
+        /// within about `WatchLoanRemoteGuard.phoneUploadLag`. The watch's own upload can be earlier
+        /// (`WatchLoanNightscoutUploader.treatmentsUploadedAt`). For the remote treatment guard (`remoteGuardRecords`).
+        var inNightscoutAt: [String: Date]? = nil
     }
 
     struct PendingBatch: Codable {
@@ -281,6 +285,12 @@ final class WatchLoanRecordStore {
         try mutate { contents in
             guard let index = contents.pending?.firstIndex(where: { $0.id == ack.batchID }),
                   let batch = contents.pending?.remove(at: index) else { return }
+            var inNightscout = contents.inNightscoutAt ?? [:]
+            let uploaded = WatchLoanNightscoutUploader.treatmentsUploadedAt(batch.id)
+            let byPhone = now.addingTimeInterval(WatchLoanRemoteGuard.phoneUploadLag)
+            for key in batch.keys where !key.hasPrefix("glucose:") && !key.hasPrefix("tdd:") {
+                inNightscout[key] = [inNightscout[key], uploaded, byPhone].compactMap { $0 }.min()
+            }
             for key in batch.keys {
                 if key.hasPrefix("carbs:") {
                     contents.acknowledgedCarbs.insert(String(key.dropFirst(6)))
@@ -300,6 +310,37 @@ final class WatchLoanRecordStore {
             contents.tddHistory.removeAll { ($0.date ?? .distantPast) <= cutoff }
             let keptTDD = Set(contents.tddHistory.map(Self.tddKey))
             contents.acknowledgedTDD = contents.acknowledgedTDD?.intersection(keptTDD)
+            let kept = Set(contents.pumpEvents.keys).union(contents.carbs.map(Self.carbsKey))
+            contents.inNightscoutAt = inNightscout.filter { kept.contains($0.key) }
         }
+    }
+
+    /// The loan's boluses and carbs, each with when it was in Nightscout as far as the watch knows: noted when the
+    /// phone took it, or the watch's own upload of a batch the phone hasn't taken yet.
+    func remoteGuardRecords() -> (doses: [WatchLoanRemoteGuard.Record], carbs: [WatchLoanRemoteGuard.Record]) {
+        let contents = snapshot
+        var known = contents.inNightscoutAt ?? [:]
+        for batch in contents.pending ?? [] {
+            guard let uploaded = WatchLoanNightscoutUploader.treatmentsUploadedAt(batch.id) else { continue }
+            for key in batch.keys {
+                known[key] = [known[key], uploaded].compactMap { $0 }.min()
+            }
+        }
+        let doses = contents.pumpEvents.compactMap { key, stored -> WatchLoanRemoteGuard.Record? in
+            let dose = stored.record.dose
+            guard dose.type == .bolus else { return nil }
+            // a running or unconfirmed bolus counts with what it was programmed to give
+            let units = dose.isMutable || stored.bookedIntent
+                ? dose.programmedUnits : (dose.deliveredUnits ?? dose.programmedUnits)
+            return WatchLoanRemoteGuard.Record(date: dose.startDate, amount: Decimal(units), inNightscoutAt: known[key])
+        }
+        let carbs = contents.carbs.map { entry in
+            WatchLoanRemoteGuard.Record(
+                date: entry.actualDate ?? entry.createdAt,
+                amount: entry.carbs,
+                inNightscoutAt: known[Self.carbsKey(entry)]
+            )
+        }
+        return (doses, carbs)
     }
 }

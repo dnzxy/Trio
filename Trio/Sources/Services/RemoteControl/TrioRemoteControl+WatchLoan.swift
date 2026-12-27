@@ -195,6 +195,9 @@ extension TrioRemoteControl {
             )
         }
 
+        // the sender may also have sent it straight to the watch: with the same key, the watch acts on one copy
+        let key = HandledRemoteCommands.key(of: payload)
+
         // the push's handler returns now; the watch's answer comes under a background task, ended when iOS ends the
         // time it gives (the answer then goes out when Trio runs again: the watch's reply wakes it)
         let background = WatchRelayBackgroundTask()
@@ -222,13 +225,16 @@ extension TrioRemoteControl {
                     }
                 }
                 startedAt = Date()
-                let result = await requests.send(step, presetName: presetName)
+                let result = await requests.send(step, presetName: presetName, remoteCommandKey: key)
                 if step.bolusUnits != nil, let pending, !Self.keepsPendingWatchBolus(after: result) {
                     self.clearPendingRemoteBolus(pending)
                 }
                 let isLast = index == steps.count - 1
                 if isLast || result != .answered(.done) {
-                    if !isLast, let pending { self.clearPendingRemoteBolus(pending) }
+                    // answered straight to the sender: the watch ran the whole command, its bolus too
+                    var answeredSender = false
+                    if case .answeredSender? = result { answeredSender = true }
+                    if !isLast, !answeredSender, let pending { self.clearPendingRemoteBolus(pending) }
                     await self.answer(result, for: step, payload: payload, carbsSaved: carbsSaved)
                     return
                 }
@@ -240,7 +246,7 @@ extension TrioRemoteControl {
     /// A relayed bolus stays pending for the guard when the watch gave it or may have: until the phone's history has
     /// it from the watch's records.
     static func keepsPendingWatchBolus(after result: WatchRequestCenter.Result?) -> Bool {
-        switch result {
+        switch result?.plain {
         case .answered(.done),
              .answered(.unconfirmed),
              .noAnswer:
@@ -249,6 +255,10 @@ extension TrioRemoteControl {
              .notSent,
              .none:
             return false
+        case .answered(.answeredSender),
+             .answeredSender:
+            // `plain` never gives these
+            return true
         }
     }
 
@@ -260,7 +270,15 @@ extension TrioRemoteControl {
         carbsSaved: Bool = false
     ) async {
         let carbsNote = carbsSaved ? "Carbs were saved. " : ""
-        switch result {
+        if case let .answeredSender(outcome)? = result {
+            // the sender already has the watch's own answer: only the log here
+            info(
+                .remote,
+                "Remote command answered by Apple Watch straight to the sender (\(outcome)). \(payload.humanReadableDescription())"
+            )
+            return
+        }
+        switch result?.plain {
         case .answered(.done):
             let message: String
             switch treatment {
@@ -296,6 +314,10 @@ extension TrioRemoteControl {
             )
         case .none:
             await logError(carbsNote + "Trio on Watch is still working on an earlier request. Nothing new was sent.", payload: payload)
+        case .answered(.answeredSender),
+             .answeredSender:
+            // `plain` never gives these, and an answer straight to the sender returned above
+            break
         }
     }
 

@@ -89,3 +89,29 @@ extension BaseWatchManager: WatchLoanTransport {
         if !loanTransfers.isEmpty { info(.watch, "Cancelled \(loanTransfers.count) queued watch loan messages") }
     }
 }
+
+// MARK: - Trio on Watch's push token
+
+extension BaseWatchManager {
+    private static let watchPushTokenKey = "TrioOnWatch.watchPushToken"
+
+    /// Uploaded with this phone's own token (`NightscoutManager.uploadProfiles`), so LoopFollow sends a remote command
+    /// straight to the watch too: while the watch holds the pump it may be away from this phone. Only in builds with
+    /// Trio on Watch.
+    static var watchPushToken: String? {
+        #if TRIO_ON_WATCH
+            return UserDefaults.standard.string(forKey: watchPushTokenKey).flatMap { $0.isEmpty ? nil : $0 }
+        #else
+            return nil
+        #endif
+    }
+
+    static func storeWatchPushToken(_ token: String) {
+        #if TRIO_ON_WATCH
+            guard !token.isEmpty, UserDefaults.standard.string(forKey: watchPushTokenKey) != token else { return }
+            UserDefaults.standard.set(token, forKey: watchPushTokenKey)
+            info(.watch, "Apple Watch push token received; uploading it with the profile")
+            Task { try? await TrioApp.resolver.resolve(NightscoutManager.self)?.uploadProfiles() }
+        #endif
+    }
+}

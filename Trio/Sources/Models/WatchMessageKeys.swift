@@ -112,4 +112,6 @@ enum WatchMessageKeys {
     static let forecastConeMin = "forecastConeMin"
     static let forecastConeMax = "forecastConeMax"
     static let forecastLines = "forecastLines"
+    /// Trio on Watch's push token, watch to phone (`AppleWatchManager.storeWatchPushToken`).
+    static let watchPushToken = "watchPushToken"
 }

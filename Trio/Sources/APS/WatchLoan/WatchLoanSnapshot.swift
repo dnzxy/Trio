@@ -96,6 +96,15 @@ struct WatchLoanSnapshot: Codable {
         var uploadGlucose: Bool
     }
 
+    /// Remote control's shared secret, so the watch can open a remote command (LoopFollow) sent straight to it while
+    /// it holds the pump (`WatchLoanRemoteCommand`). Nil when remote control is off, and from a phone build that
+    /// doesn't send it. Kept with the snapshot, never in the log.
+    var remoteControl: RemoteControlAccess? = nil
+
+    struct RemoteControlAccess: Codable, Equatable {
+        var sharedSecret: String
+    }
+
     /// An override preset as the phone stores it; started, oref reads `state` with `enabled` set.
     struct OverridePreset: Codable {
         var id: String

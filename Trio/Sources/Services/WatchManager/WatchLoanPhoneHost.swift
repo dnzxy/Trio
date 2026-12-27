@@ -194,8 +194,18 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
             smootherState: settings.smoothGlucose ? BaseFetchGlucoseManager.smootherState() : nil,
             tempTargetPresets: try await tempTargetPresets(),
             overridePresets: try await overridePresets(),
-            nightscout: nightscoutAccess(settings)
+            nightscout: nightscoutAccess(settings),
+            remoteControl: remoteControlAccess()
         )
+    }
+
+    /// Remote control's shared secret when remote control is on: the watch opens with it the commands LoopFollow sends
+    /// straight to it while it holds the pump.
+    private func remoteControlAccess() -> WatchLoanSnapshot.RemoteControlAccess? {
+        guard UserDefaults.standard.bool(forKey: "isTrioRemoteControlEnabled"),
+              let secret = UserDefaults.standard.string(forKey: "trioRemoteControlSharedSecret"), !secret.isEmpty
+        else { return nil }
+        return WatchLoanSnapshot.RemoteControlAccess(sharedSecret: secret)
     }
 
     /// The watch uploads to Nightscout itself while it holds the pump, when this phone uploads: the site and the SHA-1
