@@ -105,6 +105,10 @@ struct WatchLoanSnapshot: Codable {
         var sharedSecret: String
     }
 
+    /// This phone's boluses and carbs of the last 6 hours with their Nightscout `_id`s, for the remote treatment guard
+    /// on a command sent straight to the watch (`WatchLoanRemoteGuard`). Nil without remote control.
+    var remoteGuardHistory: WatchLoanRemoteGuard.PhoneHistory? = nil
+
     /// An override preset as the phone stores it; started, oref reads `state` with `enabled` set.
     struct OverridePreset: Codable {
         var id: String

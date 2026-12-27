@@ -44,6 +44,7 @@ import Testing
         #expect(command.commandType == "meal")
         #expect(command.bolusAmount == Decimal(string: "1.35"))
         #expect(command.returnNotification?.deviceToken == "ab")
+        #expect(command.knownThroughId == nil)
         #expect(throws: WatchLoanRemoteCommand.OpenError.wrongSecret) {
             try WatchLoanRemoteCommand.open(encrypted, secret: "other")
         }
@@ -116,62 +117,115 @@ import Testing
 
     // MARK: - The remote treatment guard on the watch
 
-    private let loanStart = Date(timeIntervalSince1970: 1_000_000)
-    private var sentAt: Date { loanStart.addingTimeInterval(3600) }
+    private let grant = Date(timeIntervalSince1970: 1_800_000_000)
+    private var sentAt: Date { grant.addingTimeInterval(3600) }
     private var now: Date { sentAt.addingTimeInterval(30) }
 
-    private func dose(_ minutesBeforeSent: Double, _ units: Decimal, inNightscout: Double? = nil) -> WatchLoanRemoteGuard.Record {
-        WatchLoanRemoteGuard.Record(
+    /// A Nightscout `_id` inserted at `date`.
+    private func objectId(_ date: Date, _ suffix: String = "0000000000000001") -> String {
+        let hex = String(Int(date.timeIntervalSince1970), radix: 16)
+        return String(repeating: "0", count: 8 - hex.count) + hex + suffix
+    }
+
+    private func command(marker: Date?) throws -> WatchLoanRemoteCommand {
+        let known = marker.map { "\"known_through_id\": \"\(objectId($0))\"," } ?? ""
+        let json = """
+        {"command_type": "bolus", "timestamp": \(sentAt.timeIntervalSince1970), \(known) "bolus_amount": 1}
+        """
+        return try JSONDecoder().decode(WatchLoanRemoteCommand.self, from: Data(json.utf8))
+    }
+
+    private var history: WatchLoanRemoteGuard.PhoneHistory {
+        WatchLoanRemoteGuard.PhoneHistory(boluses: [], carbs: [], markerRuleStart: grant.addingTimeInterval(-86400), takenAt: grant)
+    }
+
+    private func loan(_ minutesBeforeSent: Double, _ units: Decimal, uploaded: Double? = nil) -> WatchLoanRemoteGuard.LoanRecord {
+        WatchLoanRemoteGuard.LoanRecord(
             date: sentAt.addingTimeInterval(-minutesBeforeSent * 60),
             amount: units,
-            inNightscoutAt: inNightscout.map { sentAt.addingTimeInterval(-$0 * 60) }
+            uploadedByWatchAt: uploaded.map { sentAt.addingTimeInterval(-$0 * 60) }
         )
     }
 
-    @Test("A bolus in Nightscout before the command was sent was seen by the sender") func knownBolus() {
-        let doses = [dose(10, 2, inNightscout: 8)]
-        #expect(WatchLoanRemoteGuard.bolusRejection(requested: 1, doses: doses, sentAt: sentAt, loanStart: loanStart, now: now) == nil)
+    private func bolus(
+        _ command: WatchLoanRemoteCommand,
+        loan: [WatchLoanRemoteGuard.LoanRecord] = [],
+        history: WatchLoanRemoteGuard.PhoneHistory? = nil,
+        uploads: Bool = true,
+        requested: Decimal = 1
+    ) -> String? {
+        WatchLoanRemoteGuard.bolusRejection(
+            requested: requested,
+            command: command,
+            history: history ?? self.history,
+            loanDoses: loan,
+            uploadsEnabled: uploads,
+            now: now
+        )
     }
 
-    @Test("A bolus not in Nightscout yet, or only after the command was sent, wasn't seen") func unseenBolus() {
-        for doses in [[dose(3, 0.5)], [dose(3, 0.5, inNightscout: -0.5)]] {
-            let message = WatchLoanRemoteGuard.bolusRejection(
-                requested: 1,
-                doses: doses,
-                sentAt: sentAt,
-                loanStart: loanStart,
-                now: now
+    @Test("Without a marker, as the phone: only what came after the command was sent") func noMarker() throws {
+        let command = try command(marker: nil)
+        #expect(bolus(command, loan: [loan(3, 2)]) == nil)
+        #expect(bolus(command, loan: [loan(-0.2, 1)]) != nil)
+    }
+
+    @Test("With a marker, a loan dose the watch didn't see reach Nightscout before it counts") func notUploaded() throws {
+        let command = try command(marker: sentAt.addingTimeInterval(-120))
+        #expect(bolus(command, loan: [loan(10, 0.5)])?.contains("not been uploaded") == true)
+        // uploaded a minute or more before the newest treatment the sender had seen
+        #expect(bolus(command, loan: [loan(10, 0.5, uploaded: 4)]) == nil)
+        #expect(bolus(command, loan: [loan(10, 0.5, uploaded: 1.5)]) != nil)
+    }
+
+    @Test("The phone's records at the grant count by their Nightscout _id, as on the phone") func phoneRecords() throws {
+        let marker = grant.addingTimeInterval(-60)
+        let command = try command(marker: marker)
+        func phone(_ id: String?) -> WatchLoanRemoteGuard.PhoneHistory {
+            let item = WatchLoanRemoteGuard.PhoneHistory.Item(
+                date: grant.addingTimeInterval(-600),
+                amount: 2,
+                nightscoutId: id,
+                createdAt: grant.addingTimeInterval(-600)
             )
-            #expect(message?.contains("0.5 U") == true)
+            return WatchLoanRemoteGuard.PhoneHistory(boluses: [item], carbs: [], markerRuleStart: history.markerRuleStart, takenAt: grant)
         }
+        #expect(bolus(command, history: phone(objectId(marker.addingTimeInterval(-60)))) == nil)
+        #expect(bolus(command, history: phone(objectId(marker.addingTimeInterval(60)))) != nil)
+        // not uploaded at the grant, and the marker isn't well past it
+        #expect(bolus(command, history: phone(nil)) != nil)
+        let later = try self.command(marker: grant.addingTimeInterval(WatchLoanRemoteGuard.phoneUploadAllowance))
+        #expect(bolus(later, history: phone(nil)) == nil)
     }
 
-    @Test("A bolus after the command was sent stops it, Nightscout or not") func bolusAfterSent() {
-        let doses = [dose(-0.2, 1, inNightscout: -0.1)]
-        #expect(WatchLoanRemoteGuard.bolusRejection(requested: 1, doses: doses, sentAt: sentAt, loanStart: loanStart, now: now) != nil)
+    @Test("Without uploads, only the send-time rule, as on the phone") func uploadsOff() throws {
+        let command = try command(marker: sentAt.addingTimeInterval(-120))
+        #expect(bolus(command, loan: [loan(10, 0.5)], uploads: false) == nil)
     }
 
-    @Test("Unseen insulin under a fifth of the bolus doesn't stop it, as on the phone") func threshold() {
-        let doses = [dose(2, 0.1)]
-        #expect(WatchLoanRemoteGuard.bolusRejection(requested: 1, doses: doses, sentAt: sentAt, loanStart: loanStart, now: now) == nil)
-        #expect(WatchLoanRemoteGuard.bolusRejection(requested: 0.5, doses: doses, sentAt: sentAt, loanStart: loanStart, now: now) != nil)
-        #expect(WatchLoanRemoteGuard.unknownInsulinThreshold == RemoteTreatmentGuard.unknownInsulinThreshold)
+    @Test("Unknown insulin under a fifth of the bolus doesn't stop it") func threshold() throws {
+        let command = try command(marker: nil)
+        #expect(bolus(command, loan: [loan(-0.2, 0.1)]) == nil)
+        #expect(bolus(command, loan: [loan(-0.2, 0.1)], requested: 0.5) != nil)
     }
 
-    @Test("Doses from before the loan or the lookback don't count") func window() {
-        let before = WatchLoanRemoteGuard.Record(date: loanStart.addingTimeInterval(-60), amount: 3, inNightscoutAt: nil)
-        #expect(WatchLoanRemoteGuard.bolusRejection(requested: 1, doses: [before], sentAt: sentAt, loanStart: loanStart, now: now) == nil)
-    }
-
-    @Test("Carbs the sender didn't see stop a meal; carbs dated ahead only by Nightscout") func carbs() {
-        let unseen = [dose(2, 20)]
-        #expect(WatchLoanRemoteGuard.carbsRejection(carbs: unseen, sentAt: sentAt, loanStart: loanStart, now: now)?.contains("20 g") == true)
-        let known = [dose(20, 20, inNightscout: 15)]
-        #expect(WatchLoanRemoteGuard.carbsRejection(carbs: known, sentAt: sentAt, loanStart: loanStart, now: now) == nil)
-        let later = now.addingTimeInterval(1800)
-        let scheduledKnown = [WatchLoanRemoteGuard.Record(date: later, amount: 15, inNightscoutAt: sentAt.addingTimeInterval(-60))]
-        #expect(WatchLoanRemoteGuard.carbsRejection(carbs: scheduledKnown, sentAt: sentAt, loanStart: loanStart, now: now) == nil)
-        let scheduledUnseen = [WatchLoanRemoteGuard.Record(date: later, amount: 15, inNightscoutAt: nil)]
-        #expect(WatchLoanRemoteGuard.carbsRejection(carbs: scheduledUnseen, sentAt: sentAt, loanStart: loanStart, now: now) != nil)
+    @Test("Carbs the sender didn't see stop a meal") func carbs() throws {
+        let command = try command(marker: sentAt.addingTimeInterval(-120))
+        let unseen = WatchLoanRemoteGuard.carbsRejection(
+            command: command,
+            history: history,
+            loanCarbs: [loan(5, 20)],
+            uploadsEnabled: true,
+            now: now
+        )
+        #expect(unseen?.contains("20 g") == true)
+        let seen = WatchLoanRemoteGuard.carbsRejection(
+            command: command,
+            history: history,
+            loanCarbs: [loan(20, 20, uploaded: 15)],
+            uploadsEnabled: true,
+            now: now
+        )
+        #expect(seen == nil)
     }
 }

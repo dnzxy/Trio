@@ -477,6 +477,7 @@
 				Sources/Services/Alerts/GlucoseAlarmEvaluation.swift,
 				Sources/Services/BolusCalculator/BolusCalculator.swift,
 				Sources/Services/BolusSafety/BolusSafetyEvaluator.swift,
+				Sources/Services/RemoteControl/RemoteTreatmentGuard.swift,
 			);
 			target = BDFF797B2D25AA870016C40C /* Trio Watch App */;
 		};

@@ -185,6 +185,8 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     /// Remote commands that came straight from the sender and through the phone, so one copy runs
     /// (`WatchLoanHost+RemoteCommands`).
     @ObservationIgnored var remoteLedger = WatchLoanRemoteLedger()
+    /// The saved ledger couldn't be read: a copy straight from the sender is left to the phone.
+    @ObservationIgnored var remoteLedgerUnreadable = false
     @ObservationIgnored private var snapshotParts = WatchLoanSnapshotAssembler()
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var followUps: [WatchSideLoanEvent] = []
@@ -221,6 +223,7 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
         var intents: [WatchDoseIntent] = []
         var inbox: WatchLoanInbox?
         var remoteLedger: WatchLoanRemoteLedger?
+        var remoteLedgerUnreadable = false
         var snapshot: WatchLoanSnapshot?
     }
 
@@ -239,7 +242,12 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
                 saved.cycleInfo = try files.load(WatchLoanCycleInfo.self, from: .cycle)
                 saved.intents = try files.load([WatchDoseIntent].self, from: .intent) ?? []
                 saved.inbox = try files.load(WatchLoanInbox.self, from: .inbox)
-                saved.remoteLedger = try? files.load(WatchLoanRemoteLedger.self, from: .remoteCommands)
+                do {
+                    saved.remoteLedger = try files.load(WatchLoanRemoteLedger.self, from: .remoteCommands)
+                } catch {
+                    WatchLogger.shared.error(.treatments, "Remote commands can't be read", error: error)
+                    saved.remoteLedgerUnreadable = true
+                }
                 saved.snapshot = try files.read(.snapshot).map { try WatchLoanSnapshot.decode($0) }
             } catch {
                 WatchLogger.shared.error(.loop, "Watch loan files can't be read", error: error)
@@ -258,6 +266,7 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
         intents = saved.intents
         inbox = saved.inbox ?? WatchLoanInbox()
         remoteLedger = saved.remoteLedger ?? WatchLoanRemoteLedger()
+        remoteLedgerUnreadable = saved.remoteLedgerUnreadable
         snapshot = saved.snapshot
         alerts.pumpKind = Self.pumpKind(saved.snapshot)
         loop.lastCycleAt = cycleInfo.lastCycleAt

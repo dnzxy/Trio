@@ -5,12 +5,15 @@ import Foundation
 ///
 /// The sender sends each command to the phone and, with the watch's push token from the profile, to the watch too:
 /// the watch may be away from the phone. The phone passes its copy on (`TrioRemoteControl.relayToWatch`) with the
-/// command's key, and the watch runs one of the two (`WatchLoanRemoteLedger`): the one that comes first. While the
-/// phone is in reach the watch waits a moment for the phone's copy, since the phone checks against Nightscout's own
-/// records. A copy straight from the sender gets the phone's checks here, on what the watch knows: the time window,
-/// max carbs, fat and protein, the presets, and boluses or carbs the sender can't have seen
-/// (`WatchLoanRemoteGuard`). It then runs as a treatment from the phone does (`run`), with the watch's own checks,
-/// and the watch answers the sender itself.
+/// command's key, and the watch runs one of the two (`WatchLoanRemoteLedger`): the one that comes first.
+///
+/// The phone's copy is the one to run whenever it can come: the phone checks against Nightscout's own records and may
+/// have refused the command, which the watch doesn't hear. So the watch runs a copy straight from the sender only
+/// while the phone is out of reach (it waits a moment for the phone's copy first), and never one sent before the loan
+/// started, which the phone handled or passes on. Such a copy gets the phone's checks here: the time window, max
+/// carbs, fat and protein, the presets, and the phone's remote treatment guard on the phone's records at the grant
+/// and the loan's (`WatchLoanRemoteGuard`). It then runs as a treatment from the phone does (`run`), with the watch's
+/// own checks, and the watch answers the sender itself.
 extension WatchLoanHost {
     /// How long a copy straight from the sender waits for the phone's, while the phone is in reach.
     static let phoneCopyWait: TimeInterval = 10
@@ -48,24 +51,47 @@ extension WatchLoanHost {
         guard WatchLoanRemoteCommand.runOnWatch.contains(command.commandType) else {
             return remoteLog("\(command.commandType): waits for the iPhone")
         }
-        let key = command.key
-        // the phone's copy goes first when it can: it checks against Nightscout's records
-        if env.transport.isReachable {
-            var waited: TimeInterval = 0
-            while remoteLedger.entry(key) == nil, waited < Self.phoneCopyWait {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                waited += 1
-            }
+        // sent before the loan started: the phone ran it, or passes it on
+        guard command.timestamp >= snapshot.phoneTime.timeIntervalSince1970 + WatchLoanRemoteCommand.futureTolerance else {
+            return remoteLog("\(command.commandType): sent before Trio on Watch started, left to the iPhone")
         }
-        guard await claimRemoteCommand(key, via: .direct) else {
+        guard !remoteLedgerUnreadable else {
+            return remoteLog("\(command.commandType): the remote commands couldn't be read, left to the iPhone")
+        }
+        let key = command.key
+        // the phone's copy, when it can come: it checks against Nightscout's records
+        var waited: TimeInterval = 0
+        while env.transport.isReachable, remoteLedger.entry(key) == nil, waited < Self.phoneCopyWait {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            waited += 1
+        }
+        guard remoteLedger.entry(key) == nil else {
             return remoteLog("\(command.commandType): already handled through the iPhone")
+        }
+        guard !env.transport.isReachable else {
+            return remoteLog("\(command.commandType): the iPhone is in reach, left to it")
+        }
+        guard case .holding(epoch) = state else {
+            return remoteLog("\(command.commandType): Trio on Watch no longer holds the pump, left to the iPhone")
+        }
+        let notSaved = "Trio on Watch could not save it. Nothing was done."
+        switch await claimRemoteCommand(key, via: .direct, willAnswerSender: command.returnNotification != nil) {
+        case .claimed:
+            break
+        case .taken:
+            return remoteLog("\(command.commandType): already handled through the iPhone")
+        case .notSaved:
+            // claimed in memory only: the phone's copy gets this refusal too
+            remoteLedger.record(key, outcome: .refused(reason: notSaved))
+            _ = await answerSender(command, success: false, message: notSaved)
+            return
         }
         remoteLog("\(command.commandType), sent \(Int(env.now().timeIntervalSince1970 - command.timestamp)) s ago")
 
         let result = await runRemoteCommand(command, epoch: epoch, snapshot: snapshot)
         let answered = await answerSender(command, success: result.success, message: result.message)
         remoteLedger.record(key, outcome: result.outcome, senderAnswered: answered)
-        await saveRemoteLedger()
+        try? await saveRemoteLedger()
     }
 
     private struct RemoteResult {
@@ -86,15 +112,15 @@ extension WatchLoanHost {
     ) async -> RemoteResult {
         let now = env.now()
         if let rejection = command.timestampRejection(now: now) { return .refused(rejection) }
-        let sentAt = Date(timeIntervalSince1970: command.timestamp)
         let guardRecords = records.remoteGuardRecords()
-        let loanStart = snapshot.phoneTime
+        let uploadsEnabled = snapshot.nightscout != nil
         func bolusRejection(_ units: Decimal) -> String? {
             WatchLoanRemoteGuard.bolusRejection(
                 requested: units,
-                doses: guardRecords.doses,
-                sentAt: sentAt,
-                loanStart: loanStart,
+                command: command,
+                history: snapshot.remoteGuardHistory,
+                loanDoses: guardRecords.doses,
+                uploadsEnabled: uploadsEnabled,
                 now: now
             )
         }
@@ -119,9 +145,10 @@ extension WatchLoanHost {
                 return .refused("Command rejected: carbs amount (\(grams)g) exceeds the maximum allowed (\(maxCarbs)g).")
             }
             if grams > 0, let rejection = WatchLoanRemoteGuard.carbsRejection(
-                carbs: guardRecords.carbs,
-                sentAt: sentAt,
-                loanStart: loanStart,
+                command: command,
+                history: snapshot.remoteGuardHistory,
+                loanCarbs: guardRecords.carbs,
+                uploadsEnabled: uploadsEnabled,
                 now: now
             ) {
                 return .refused(rejection)
@@ -248,11 +275,17 @@ extension WatchLoanHost {
     // MARK: - The copy the phone passes on
 
     /// Nil when the phone's copy is the first: it is claimed and runs. Else the first copy's outcome, once it is known
-    /// (`answeredSender` when the sender has the watch's own answer), or unconfirmed when it isn't in time.
+    /// (`answeredSender` when the sender has the watch's own answer). One still running when the phone's wait ends is
+    /// unconfirmed: `answeredSender` when the watch answers the sender itself once it is done.
     func remoteCopyAnswer(_ key: String) async -> WatchLoanTreatmentOutcome? {
         if remoteLedger.entry(key) == nil {
-            _ = await claimRemoteCommand(key, via: .phone)
-            return nil
+            switch await claimRemoteCommand(key, via: .phone) {
+            case .claimed,
+                 .taken:
+                return nil
+            case .notSaved:
+                return .refused(reason: "Trio on Watch could not save it. Nothing was done.")
+            }
         }
         // a meal's next step from the phone's copy
         guard remoteLedger.entry(key)?.via == .direct else { return nil }
@@ -261,21 +294,35 @@ extension WatchLoanHost {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             waited += 1
         }
-        guard let entry = remoteLedger.entry(key), let outcome = entry.outcome else { return .unconfirmed }
+        guard let entry = remoteLedger.entry(key) else { return .unconfirmed }
+        guard let outcome = entry.outcome else { return entry.willAnswerSender ? .answeredSender(.unconfirmed) : .unconfirmed }
         return entry.senderAnswered ? .answeredSender(outcome) : outcome
     }
 
-    /// Saved before anything runs, so a relaunch doesn't run the other copy.
-    private func claimRemoteCommand(_ key: String, via: WatchLoanRemoteLedger.Via) async -> Bool {
-        guard remoteLedger.claim(key, via: via, at: env.now()) else { return false }
-        await saveRemoteLedger()
-        return true
+    private enum Claim {
+        case claimed
+        /// The other copy came first.
+        case taken
+        /// Claimed, but not saved: nothing may run, since a relaunch would forget the claim.
+        case notSaved
     }
 
-    private func saveRemoteLedger() async {
+    /// Saved before anything runs, so a relaunch doesn't run the other copy.
+    private func claimRemoteCommand(_ key: String, via: WatchLoanRemoteLedger.Via, willAnswerSender: Bool = false) async -> Claim {
+        guard remoteLedger.claim(key, via: via, at: env.now(), willAnswerSender: willAnswerSender) else { return .taken }
+        do {
+            try await saveRemoteLedger()
+            return .claimed
+        } catch {
+            return .notSaved
+        }
+    }
+
+    private func saveRemoteLedger() async throws {
         let (files, ledger) = (env.files, remoteLedger)
         do { try await WatchLoanFiles.io { try files.save(ledger, to: .remoteCommands) } } catch {
             WatchLogger.shared.warning(.treatments, "Saving the remote commands failed", error: error)
+            throw error
         }
     }
 

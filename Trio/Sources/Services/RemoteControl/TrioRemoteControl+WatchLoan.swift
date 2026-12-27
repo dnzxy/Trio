@@ -231,10 +231,12 @@ extension TrioRemoteControl {
                 }
                 let isLast = index == steps.count - 1
                 if isLast || result != .answered(.done) {
-                    // answered straight to the sender: the watch ran the whole command, its bolus too
+                    // answered straight to the sender: the watch ran the whole command, its bolus too, unless it refused
                     var answeredSender = false
                     if case .answeredSender? = result { answeredSender = true }
-                    if !isLast, !answeredSender, let pending { self.clearPendingRemoteBolus(pending) }
+                    if !isLast, let pending, !(answeredSender && Self.keepsPendingWatchBolus(after: result)) {
+                        self.clearPendingRemoteBolus(pending)
+                    }
                     await self.answer(result, for: step, payload: payload, carbsSaved: carbsSaved)
                     return
                 }

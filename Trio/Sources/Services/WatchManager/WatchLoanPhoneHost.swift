@@ -150,6 +150,8 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
         let adjustments = try await activeAdjustments()
         let appBuild = WatchLoanSnapshot.appBuild(Bundle.main.infoDictionary)
 
+        var guardHistory: WatchLoanRemoteGuard.PhoneHistory?
+        if remoteControlAccess() != nil { guardHistory = try await remoteGuardHistory() }
         return WatchLoanSnapshot(
             versions: WatchLoanSnapshot.Versions(
                 schema: WatchLoanSnapshot.currentSchemaVersion,
@@ -195,7 +197,34 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
             tempTargetPresets: try await tempTargetPresets(),
             overridePresets: try await overridePresets(),
             nightscout: nightscoutAccess(settings),
-            remoteControl: remoteControlAccess()
+            remoteControl: remoteControlAccess(),
+            remoteGuardHistory: guardHistory
+        )
+    }
+
+    /// As the phone's remote treatment guard reads them (`TrioRemoteControl.treatmentGuardRejection`).
+    private func remoteGuardHistory() async throws -> WatchLoanRemoteGuard.PhoneHistory {
+        let now = Date()
+        let since = now.addingTimeInterval(-RemoteTreatmentGuard.lookback)
+        let objectIds = NightscoutObjectIdStore.shared.snapshot()
+        let boluses = try await TrioRemoteControl.fetchTreatmentGuardBoluses(
+            since: since,
+            objectIds: objectIds,
+            context: makeContext()
+        )
+        let carbs = try await TrioRemoteControl.fetchTreatmentGuardCarbEntries(
+            since: since,
+            objectIds: objectIds,
+            context: makeContext()
+        )
+        func item(_ candidate: RemoteTreatmentGuard.Candidate) -> WatchLoanRemoteGuard.PhoneHistory.Item {
+            .init(date: candidate.date, amount: candidate.amount, nightscoutId: candidate.nightscoutId, createdAt: candidate.createdAt)
+        }
+        return WatchLoanRemoteGuard.PhoneHistory(
+            boluses: boluses.map { item($0.candidate) },
+            carbs: carbs.map(item),
+            markerRuleStart: objectIds.firstRecordedAt,
+            takenAt: now
         )
     }
 
