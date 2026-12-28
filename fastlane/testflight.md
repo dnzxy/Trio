@@ -298,10 +298,11 @@ Xcode Cloud (App Store Connect) can build and upload Trio too, without GitHub Ac
 
 ### Set up Xcode Cloud without a Mac
 
-Xcode Cloud is normally switched on for an app from Xcode on a Mac. If you have no Mac, the setup page `scripts/xcode-cloud-setup.html` does that step in your browser, on a computer (Windows, Linux, ChromeOS or Mac; not on a phone or tablet). It gives you a bookmark that connects your fork, creates the workflow that archives the **Trio** scheme for TestFlight on each change to your branch, sets `TRIO_TEAM_ID`, and sets the Next Build Number. It asks before it creates anything and starts no build.
+Xcode Cloud is normally switched on for an app from Xcode on a Mac. If you have no Mac, the setup page `scripts/xcode-cloud-setup.html` does that step in your browser, on a computer (Windows, Linux, ChromeOS or Mac; not on a phone or tablet). It gives you a bookmark that connects your fork, creates the workflow that archives the **Trio** scheme for TestFlight on each change to your branch, and sets the Next Build Number above your highest build in TestFlight. It asks before it creates anything and starts no build.
 
 Please read this before you use it:
 
+* In TestFlight, open Trio and turn off **Automatic Updates** first, so that you choose when a new build is installed on your phone. The workflow builds on each change to your branch
 * The bookmark runs while you are signed in to App Store Connect, so it acts as you on your Apple Developer account. Only use the setup page you downloaded from `nightscout/Trio` yourself, never one someone sent you
 * It talks to Apple only. It does not read, save or send your password or sign-in
 * It uses the same calls Xcode makes. Apple does not document them and can change them at any time. If it stops with an error, nothing is broken: try again later, or do the setup once in Xcode on a Mac (a borrowed or rented one is enough), as described under [Set up the workflow](#set-up-the-workflow)
@@ -326,13 +327,12 @@ The default workflow Xcode Cloud offers only has Build actions, which make no Te
 * **Start Conditions**: Branch Changes for the branch you build (main, or dev), and add a weekly **Schedule** as a second start condition, so your TestFlight build doesn't expire after 90 days. Xcode Cloud builds your fork as it is; it does not update it from nightscout/Trio first, as the GitHub build does
 * **Actions**: remove the Build actions and add an **Archive** action: scheme **Trio**, platform iOS, Deployment Preparation **TestFlight (Internal Testing Only)** or TestFlight and App Store
 * **Post-Actions**: add **TestFlight Internal Testing** and choose your internal testing group, so each build is handed to your testers
-* **Environment**: the environment variables below
+* **Environment**: optional, the environment variable below
 
 When Xcode offers **Start First Build**, close the dialog instead: set the Next Build Number first (see below), then start the build.
 
-In the workflow's Environment (App Store Connect > Xcode Cloud > Manage Workflows > your workflow > Environment), add the environment variables:
+Xcode Cloud gives the build your team ID by itself (`CI_TEAM_ID`), so no environment variable is needed. In the workflow's Environment (App Store Connect > Xcode Cloud > Manage Workflows > your workflow > Environment) you can add:
 
-* `TRIO_TEAM_ID`: your Apple Developer team ID (required; the build stops without it)
 * `DEV_BRANCH_WARNING_DISABLED` = `true`: optional, as the GitHub variable of the same name. Leave it out if you are testing dev
 
 ### Build numbers: set Xcode Cloud's next build number first
