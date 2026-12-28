@@ -66,14 +66,24 @@
         return answer.trim();
     };
 
+    // Apple's own pages read these the same way. They answer for the team App Store Connect is showing.
+    const read = (path) => fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))));
+
+    // The team App Store Connect is showing, the one chosen at the top right. Asked for only if Apple does not name it.
     const teams = await call('GET', '/teams-v2');
-    const teamID = teams.length === 1
-        ? teams[0].wwdr_team_id
-        : ask(`Your Apple Developer team ID (${teams.map((each) => each.wwdr_team_id).join(', ')})`, /^[A-Z0-9]{10}$/);
-    const team = teams.find((each) => each.wwdr_team_id === teamID) || stop(`this Apple ID has no team ${teamID}.`);
+    let team = teams.length === 1 ? teams[0] : null;
+    if (!team) {
+        const shown = (await read('/olympus/v1/session').catch(() => null))?.provider?.publicProviderId;
+        team = teams.find((each) => shown && each.public_provider_id === shown);
+    }
+    if (!team) {
+        const answer = ask(`Your Apple Developer team ID (${teams.map((each) => each.wwdr_team_id).join(', ')})`, /^[A-Z0-9]{10}$/);
+        team = teams.find((each) => each.wwdr_team_id === answer) || stop(`this Apple ID has no team ${answer}.`);
+    }
+    const teamID = team.wwdr_team_id;
     const repo = ask('Your fork on GitHub, as username/Trio', /^[\w.-]+\/[\w.-]+$/);
     const branch = ask('The branch to build', /^\S+$/, 'main');
-    const highestBuild = ask('The highest build number of Trio in TestFlight. Leave empty if you never built Trio.', /^\d*$/);
 
     const base = `/teams/${team.id}`;
     const bundleID = `org.nightscout.${teamID}.trio`;
@@ -83,6 +93,19 @@
     // An app that is there is linked by sending back what Apple knows about it, a new one is created from the same fields.
     const existingApp = await call('GET', `${base}/apps/find?bundle_id=${bundleID}`);
     const app = existingApp || { name: `Trio ${teamID}`, bundle_id: bundleID, primary_locale: 'en-US', sku: bundleID };
+
+    // The highest build number uploaded for the app: TestFlight refuses a number it has seen. Asked for only if the lookup fails.
+    let highestBuild = existingApp ? null : 0;
+    if (existingApp) {
+        try {
+            const listed = (await read(`/iris/v1/apps?filter[bundleId]=${encodeURIComponent(bundleID)}&limit=50`)).data.find((each) => each.attributes.bundleId === bundleID);
+            const numbers = (await read(`/iris/v1/builds?filter[app]=${encodeURIComponent(listed.id)}&sort=-uploadedDate&limit=200`)).data.map((each) => parseInt(each.attributes.version, 10));
+            if (!numbers.some(Number.isNaN)) highestBuild = Math.max(0, ...numbers);
+        } catch (error) {
+            console.log(`Build number lookup failed: ${error.message}`);
+        }
+    }
+    if (highestBuild === null) highestBuild = Number(ask('Could not look up your build numbers. Enter the highest build number of Trio in TestFlight, or 0 if there is none.', /^\d+$/));
 
     // A panel on the page and no prompt(): the browser closes a prompt as soon as another tab is opened.
     const connectGitHub = (link, reason) => new Promise((resolve, reject) => {
@@ -131,7 +154,8 @@
     if (preflight.issues.length) stop(`Apple refuses the setup: ${JSON.stringify(preflight.issues)}`);
 
     const plan = `${product ? 'Finish the unfinished' : 'Create the'} Xcode Cloud setup for ${bundleID}, building ${repo} (${branch})?`
-        + `\n\nApp Store Connect app: ${app.name}, ${existingApp ? 'already there' : 'will be created'}`;
+        + `\n\nApp Store Connect app: ${app.name}, ${existingApp ? 'already there' : 'will be created'}`
+        + `\nHighest build number in TestFlight: ${highestBuild}, so Xcode Cloud starts at ${highestBuild + 1}`;
     if (!confirm(plan)) stop('cancelled. Nothing was created.');
     if (!product) {
         // The deployment target and the device family are Trio's.
@@ -183,8 +207,8 @@
     await call('PUT', workflowPath, workflow);
     console.log('Workflow: archives for TestFlight, with TRIO_TEAM_ID');
     if (highestBuild) {
-        await call('PUT', `${base}/products/${product}/next-build-number?next_build_number=${Number(highestBuild) + 1}`);
-        console.log(`Next build number: ${Number(highestBuild) + 1}`);
+        await call('PUT', `${base}/products/${product}/next-build-number?next_build_number=${highestBuild + 1}`);
+        console.log(`Next build number: ${highestBuild + 1}`);
     }
     return 'Done. Xcode Cloud is set up, and no build was started. Go on with the next step in fastlane/testflight.md.';
 })().then(

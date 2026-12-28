@@ -311,7 +311,7 @@ Steps:
 1. Make sure your fork is up to date (`Sync fork` on its GitHub page) and has the `ci_scripts` folder. Without it the Xcode Cloud build fails
 1. Download the setup page: open [scripts/xcode-cloud-setup.html](https://github.com/nightscout/Trio/blob/dev/scripts/xcode-cloud-setup.html) on GitHub, click the **Download raw file** button, then open the downloaded file in your browser
 1. Follow the steps on that page: drag its button to your bookmarks bar, sign in at [App Store Connect](https://appstoreconnect.apple.com/apps), and click the bookmark there
-1. Answer the questions: your fork (`username/Trio`), the branch to build, and the highest build number you see for Trio in TestFlight (leave it empty if you never built Trio)
+1. Answer the questions: your fork (`username/Trio`) and the branch to build. It uses the team that App Store Connect is showing (the one chosen at the top right) and looks up your highest build number in TestFlight itself. It only asks for either if it cannot find them
 1. If it tells you Xcode Cloud cannot see your fork yet, click **Connect GitHub** in the panel it shows and connect GitHub for your Trio fork only. When Apple says that Xcode Cloud is connected, close that tab, return and press **Continue**
 1. Confirm. When it says "Done", Xcode Cloud is set up
 1. In App Store Connect > Apps > your Trio app > Xcode Cloud > Manage Workflows, open the **TestFlight** workflow and add what the setup does not do yet: a weekly **Schedule** start condition, so your TestFlight build does not expire after 90 days, and the **TestFlight Internal Testing** post-action with your internal testing group
