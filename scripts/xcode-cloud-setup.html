@@ -186,14 +186,12 @@
             },
             manual: { branch: { branch: { kind: 'branch', is_all_match: true, patterns: [] } } }
         },
-        post_actions: [], product_environment_variables: [],
-        environment_variables: [{ id: crypto.randomUUID(), name: 'TRIO_TEAM_ID', value: { plaintext: teamID } }]
+        post_actions: [], product_environment_variables: [], environment_variables: []
     };
     // the same workflow ID in a second run
     const workflowPath = `${base}/products/${product}/workflows-v15/${product.slice(0, -1)}${product.endsWith('0') ? 1 : 0}`;
     await call('PUT', workflowPath, {
         ...workflow,
-        environment_variables: [],
         actions: [{
             ...archive, action_type: 'build', default_name: 'Build - iOS',
             archive_config: { distribution_type: 'none' }, destination_config: { destination_type: 'any_iOS_device' }
@@ -205,7 +203,7 @@
     });
     console.log('App: linked');
     await call('PUT', workflowPath, workflow);
-    console.log('Workflow: archives for TestFlight, with TRIO_TEAM_ID');
+    console.log('Workflow: archives for TestFlight');
     if (highestBuild) {
         await call('PUT', `${base}/products/${product}/next-build-number?next_build_number=${highestBuild + 1}`);
         console.log(`Next build number: ${highestBuild + 1}`);
