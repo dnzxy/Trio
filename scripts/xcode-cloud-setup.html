@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Set up Xcode Cloud for Trio without a Mac</title>
+<style>
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    #bookmarklet { display: inline-block; padding: 0.5rem 1rem; border: 2px solid; border-radius: 0.5rem; font-weight: 600; text-decoration: none; cursor: grab; }
+    textarea { width: 100%; height: 8rem; font: 0.8rem monospace; }
+    li { margin: 0.5rem 0; }
+</style>
+</head>
+<body>
+<h1>Set up Xcode Cloud for Trio without a Mac</h1>
+<p>This page gives you a bookmark that switches on Xcode Cloud for your Trio fork. You need a computer (Windows, Linux, ChromeOS or Mac), not a phone or tablet. The full instructions are in <code>fastlane/testflight.md</code>.</p>
+
+<h2>Before you start</h2>
+<ul>
+    <li>The bookmark runs while you are signed in to App Store Connect, so it acts as you on your Apple Developer account. Only use this page if you downloaded it from <code>nightscout/Trio</code> yourself. Never use one that someone sent you.</li>
+    <li>It talks to Apple only. It does not read, save or send your password or your sign-in.</li>
+    <li>It asks before it creates anything, and it starts no build.</li>
+    <li>It uses the same calls Xcode makes. Apple does not document them and can change them at any time. If it stops with an error, nothing is broken: try again later, or do the setup once in Xcode on a Mac.</li>
+</ul>
+
+<h2>Steps</h2>
+<ol>
+    <li>Show your browser's bookmarks bar (Chrome, Edge, Firefox: Ctrl-Shift-B, on a Mac Shift-Command-B. Safari: View &gt; Show Favorites Bar).</li>
+    <li>Drag this button to the bookmarks bar: <a id="bookmarklet" href="#">Trio: Set up Xcode Cloud</a></li>
+    <li>Open <a href="https://appstoreconnect.apple.com/apps" target="_blank" rel="noopener">App Store Connect</a> and sign in.</li>
+    <li>On that page, click the new bookmark and answer the questions.</li>
+    <li>When it says "Done", go on with the instructions in <code>fastlane/testflight.md</code>. You can delete the bookmark.</li>
+</ol>
+
+<details>
+    <summary>The bookmark does nothing?</summary>
+    <p>Some browsers block bookmarks like this one. Use the developer console instead: on the App Store Connect page press F12 (on a Mac: Option-Command-I), choose the <strong>Console</strong> tab, paste the text below and press Enter. The first time, the browser may ask you to type <code>allow pasting</code>.</p>
+    <textarea id="console" readonly aria-label="Setup script for the developer console" onfocus="this.select()"></textarea>
+</details>
+
+<script type="text/plain" id="setup">
+// Sets up Xcode Cloud for a Trio fork without a Mac or Xcode, on https://appstoreconnect.apple.com with the browser's
+// own sign-in. It makes the calls Xcode makes for "Create Workflow". Apple does not document them and they can change.
+(async () => {
+    const stop = (message) => { throw new Error(message); };
+    if (location.hostname !== 'appstoreconnect.apple.com') stop('open https://appstoreconnect.apple.com/apps, sign in, and use the bookmark there.');
+
+    const call = async (method, path, body) => {
+        const response = await fetch('/ci/api' + path, {
+            method,
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: body && JSON.stringify(body)
+        });
+        if (response.status === 404 && path.includes('/apps/find')) return null; // there is no such app yet
+        const text = await response.text();
+        if (response.status === 401) stop('you are not signed in. Sign in to App Store Connect, then try again.');
+        if (!response.ok) stop(`${method} ${path.replace(/\/teams\/[^/]*/, '')}: HTTP ${response.status} ${text.slice(0, 400)}`);
+        return text ? JSON.parse(text) : null;
+    };
+    const ask = (question, pattern, preset = '') => {
+        const answer = prompt(question, preset);
+        if (answer === null) stop('cancelled. Nothing was created.');
+        if (!pattern.test(answer.trim())) stop(`"${answer}" is not a valid answer to: ${question}`);
+        return answer.trim();
+    };
+
+    const teams = await call('GET', '/teams-v2');
+    const teamID = teams.length === 1
+        ? teams[0].wwdr_team_id
+        : ask(`Your Apple Developer team ID (${teams.map((each) => each.wwdr_team_id).join(', ')})`, /^[A-Z0-9]{10}$/);
+    const team = teams.find((each) => each.wwdr_team_id === teamID) || stop(`this Apple ID has no team ${teamID}.`);
+    const repo = ask('Your fork on GitHub, as username/Trio', /^[\w.-]+\/[\w.-]+$/);
+    const branch = ask('The branch to build', /^\S+$/, 'main');
+    const highestBuild = ask('The highest build number of Trio in TestFlight. Leave empty if you never built Trio.', /^\d*$/);
+
+    const base = `/teams/${team.id}`;
+    const bundleID = `org.nightscout.${teamID}.trio`;
+    const products = (await call('GET', `${base}/products-v5?limit=100`)).items;
+    if (products.some((each) => each.bundle_id === bundleID)) stop(`${bundleID} already has Xcode Cloud. Nothing changed.`);
+    let product = products.find((each) => each.name === 'Trio' && !each.app_id)?.id; // of a run that broke off
+    // An app that is there is linked by sending back what Apple knows about it, a new one is created from the same fields.
+    const existingApp = await call('GET', `${base}/apps/find?bundle_id=${bundleID}`);
+    const app = existingApp || { name: `Trio ${teamID}`, bundle_id: bundleID, primary_locale: 'en-US', sku: bundleID };
+
+    // A panel on the page and no prompt(): the browser closes a prompt as soon as another tab is opened.
+    const connectGitHub = (link, reason) => new Promise((resolve, reject) => {
+        const add = (tag, text, parent) => {
+            const element = document.createElement(tag);
+            element.textContent = text;
+            element.style.cssText = 'display:block;margin:0 0 12px;font:inherit;color:inherit';
+            parent.append(element);
+            return element;
+        };
+        const panel = document.createElement('div');
+        panel.setAttribute('role', 'dialog');
+        panel.style.cssText = 'position:fixed;z-index:2147483647;top:16px;right:16px;max-width:360px;padding:16px;'
+            + 'background:#fff;color:#000;border:2px solid #000;border-radius:8px;font:14px/1.4 system-ui,sans-serif';
+        add('strong', 'Trio: Set up Xcode Cloud', panel);
+        add('span', `Xcode Cloud cannot see ${repo} yet. Connect GitHub for this repository only. When Apple says that Xcode Cloud is connected, close that tab, come back to this one and press Continue.`, panel);
+        const open = add('a', 'Connect GitHub (opens a new tab)', panel);
+        open.href = link;
+        open.target = '_blank';
+        open.style.color = '#06c';
+        if (reason) add('small', `Apple's answer: ${reason}`, panel);
+        add('button', 'Continue', panel).onclick = () => { panel.remove(); resolve(); };
+        add('button', 'Cancel', panel).onclick = () => { panel.remove(); reject(new Error('cancelled. Nothing was created.')); };
+        document.body.append(panel);
+    });
+
+    const gitURL = `https://github.com/${repo}.git`;
+    let handle;
+    for (;;) {
+        let reason = '';
+        const found = await call('POST', `${base}/setup-flow/scm-repositories`, {
+            repositories: [{ git_clone_url: gitURL, desired_permissions: 'admin' }]
+        }).catch((error) => { reason = error.message; return null; });
+        handle = found?.[0]?.repo_handle;
+        if (handle) break;
+        // What Apple's own "connect your repository" page asks: where to send the user next (sign in at GitHub, install
+        // the Xcode Cloud app, give it this repository), coming back to that page's "success".
+        const query = new URLSearchParams({ git_clone_url: gitURL, redirectAfterSuccessUri: `${team.links.scm_setup_link}/success` });
+        if (found?.[0]?.provider) query.set('provider', found[0].provider);
+        const flow = await call('GET', `${base}/setup-flow/scm-providers?${query}`);
+        const link = flow.web_url ?? flow.info_url;
+        if (!link) stop(`Apple gives no way to connect ${repo} (${flow.state}). Check the name of your fork.`);
+        await connectGitHub(link, reason || found?.[0]?.error);
+    }
+    const preflight = await call('POST', `${base}/onboarding-preflight-v2`, { git_remote_url: gitURL });
+    if (preflight.issues.length) stop(`Apple refuses the setup: ${JSON.stringify(preflight.issues)}`);
+
+    const plan = `${product ? 'Finish the unfinished' : 'Create the'} Xcode Cloud setup for ${bundleID}, building ${repo} (${branch})?`
+        + `\n\nApp Store Connect app: ${app.name}, ${existingApp ? 'already there' : 'will be created'}`;
+    if (!confirm(plan)) stop('cancelled. Nothing was created.');
+    if (!product) {
+        // The deployment target and the device family are Trio's.
+        const created = await call('POST', `${base}/onboard-target`, {
+            repo_handle: handle, project_name: 'Trio', target_name: 'Trio', target_type: 'app',
+            deployment_target: '17.6', device_families: ['iPhone'], product_creation_entry_point: 'report_navigator'
+        });
+        product = created.onboard_result.target_id;
+        console.log('Xcode Cloud product: created');
+    }
+
+    // As in Xcode: a workflow that only builds, then the app, then the same workflow archives for TestFlight.
+    const repos = await call('GET', `${base}/products/${product}/repos-v2`);
+    const options = await call('GET', `${base}/configuration-options-v9`);
+    const archive = {
+        id: crypto.randomUUID(), action_type: 'archive', default_name: 'Archive - iOS', scheme: 'Trio',
+        platform: { name: 'iOS' }, is_required: true, archive_config: { distribution_type: 'testFlightInternalOnly' }
+    };
+    const workflow = {
+        name: 'TestFlight', description: '', disabled: false, locked: false, clean: true,
+        repo: repos.primary_repos[0].repo.id, container_file_path: 'Trio.xcworkspace',
+        xcode_version: options.default_xcode_version, macos_version: options.default_macos_version,
+        actions: [archive],
+        start_conditions: {
+            branch: {
+                auto_cancel_older_webhook_builds: true,
+                source: { kind: 'branch', is_all_match: false, patterns: [{ pattern: branch, is_prefix: false }] }
+            },
+            manual: { branch: { branch: { kind: 'branch', is_all_match: true, patterns: [] } } }
+        },
+        post_actions: [], product_environment_variables: [],
+        environment_variables: [{ id: crypto.randomUUID(), name: 'TRIO_TEAM_ID', value: { plaintext: teamID } }]
+    };
+    // the same workflow ID in a second run
+    const workflowPath = `${base}/products/${product}/workflows-v15/${product.slice(0, -1)}${product.endsWith('0') ? 1 : 0}`;
+    await call('PUT', workflowPath, {
+        ...workflow,
+        environment_variables: [],
+        actions: [{
+            ...archive, action_type: 'build', default_name: 'Build - iOS',
+            archive_config: { distribution_type: 'none' }, destination_config: { destination_type: 'any_iOS_device' }
+        }]
+    });
+    console.log('Workflow: created');
+    await call('PUT', `${base}/targets/${product}/distribution-setup`, {
+        app_name: app.name, bundle_id: app.bundle_id, primary_locale: app.primary_locale, sku: app.sku
+    });
+    console.log('App: linked');
+    await call('PUT', workflowPath, workflow);
+    console.log('Workflow: archives for TestFlight, with TRIO_TEAM_ID');
+    if (highestBuild) {
+        await call('PUT', `${base}/products/${product}/next-build-number?next_build_number=${Number(highestBuild) + 1}`);
+        console.log(`Next build number: ${Number(highestBuild) + 1}`);
+    }
+    return 'Done. Xcode Cloud is set up, and no build was started. Go on with the next step in fastlane/testflight.md.';
+})().then(
+    (message) => { console.log(message); alert(message); },
+    (error) => { console.error(error); alert(`Stopped: ${error.message}`); }
+);
+</script>
+<script>
+    // "void 0" last, so that the browser does not replace the page with the script's result
+    const source = document.getElementById('setup').textContent.trim() + '\nvoid 0;';
+    document.getElementById('bookmarklet').href = 'javascript:' + encodeURIComponent(source);
+    document.getElementById('console').value = source;
+</script>
+</body>
+</html>
