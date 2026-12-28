@@ -240,17 +240,17 @@ final class WatchLoanRecordStore {
                 if !keys.isEmpty { pending.append(PendingBatch(id: id, keys: keys, sentAt: now)) }
             }
             contents.pending = pending
-            var sent = contents.sentBatches ?? [:]
+            var sentBatches = contents.sentBatches ?? [:]
             for (id, keys) in ids {
                 let treatments = keys.filter { !$0.hasPrefix("glucose:") && !$0.hasPrefix("tdd:") }
-                guard !treatments.isEmpty, sent[id.uuidString] == nil else { continue }
-                sent[id.uuidString] = SentBatch(keys: treatments, sentAt: now)
+                guard !treatments.isEmpty, sentBatches[id.uuidString] == nil else { continue }
+                sentBatches[id.uuidString] = SentBatch(keys: treatments, sentAt: now)
             }
-            if sent.count > Self.keptSentBatches {
-                let newest = sent.sorted { $0.value.sentAt > $1.value.sentAt }.prefix(Self.keptSentBatches)
-                sent = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+            if sentBatches.count > Self.keptSentBatches {
+                let newest = sentBatches.sorted { $0.value.sentAt > $1.value.sentAt }.prefix(Self.keptSentBatches)
+                sentBatches = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
             }
-            contents.sentBatches = sent
+            contents.sentBatches = sentBatches
             return ids.map { Self.batch($0.id, keys: Set($0.keys), of: contents, epoch: epoch, now: now) }
         }
     }
