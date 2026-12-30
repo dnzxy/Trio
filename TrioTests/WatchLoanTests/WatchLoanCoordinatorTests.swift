@@ -271,7 +271,7 @@ final class FakeLoanHost: WatchLoanPhoneHost {
                         title: "Bolus",
                         dose: DoseEntry(
                             type: .bolus, startDate: date, endDate: date.addingTimeInterval(dose.units * 40),
-                            value: dose.units, unit: .units, decisionId: nil, deliveredUnits: dose.units
+                            value: dose.units, unit: .units, doseId: nil, deliveredUnits: dose.units
                         )
                     )
                 },
@@ -1251,6 +1251,27 @@ final class FakeLoanHost: WatchLoanPhoneHost {
         #expect(rig.double.commands.isEmpty, "the phone never commands the pump itself")
     }
 
+    @Test("The watch's bolus moves by the clock, then waits for the pump; an older watch's keeps its report") func bolusClock(
+    ) throws {
+        var bolus = WatchLoanBolusProgress(units: 2, delivered: 0.5, startedAt: F.now)
+        #expect(bolus.fraction(at: F.now.addingTimeInterval(60)) == bolus.fraction)
+        #expect(!bolus.isAwaitingPump(at: F.now.addingTimeInterval(3600)))
+
+        bolus.duration = 80
+        #expect(bolus.fraction(at: F.now.addingTimeInterval(-5)) == 0)
+        #expect(bolus.fraction(at: F.now.addingTimeInterval(40)) == 0.5)
+        #expect(!bolus.isAwaitingPump(at: F.now.addingTimeInterval(79)))
+        #expect(bolus.fraction(at: F.now.addingTimeInterval(200)) == 1)
+        #expect(bolus.isAwaitingPump(at: F.now.addingTimeInterval(80)))
+        #expect(bolus.shownUntil == F.now.addingTimeInterval(80 + 90), "time for the watch to ask the pump")
+
+        let old = try JSONDecoder().decode(
+            WatchLoanBolusProgress.self,
+            from: Data(#"{"units": 2, "delivered": 0.5, "startedAt": 0}"#.utf8)
+        )
+        #expect(old.duration == nil)
+    }
+
     // MARK: The pump double
 
     @Test("A whole loan never commands the pump while the phone doesn't hold it") func noCommandWhileReleased() async throws {
@@ -1314,7 +1335,7 @@ final class FakeLoanHost: WatchLoanPhoneHost {
         double.status.deliveryIsUncertain = true
         #expect(refusal() == .deliveryUncertain)
         double.status.bolusState = .inProgress(DoseEntry(
-            type: .bolus, startDate: now, endDate: now.addingTimeInterval(60), value: 1, unit: .units, decisionId: nil
+            type: .bolus, startDate: now, endDate: now.addingTimeInterval(60), value: 1, unit: .units, doseId: nil
         ))
         #expect(refusal() == .bolusRunning)
     }

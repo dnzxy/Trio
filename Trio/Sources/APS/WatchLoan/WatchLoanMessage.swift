@@ -63,6 +63,8 @@ enum WatchLoanTreatment: Codable, Equatable, Hashable {
     /// With `carbs`, a meal bolus: the watch books both, as its own Bolus button does.
     case bolus(units: Decimal, carbs: Decimal)
     case carbs(grams: Decimal, at: Date)
+    /// Insulin given by pen or syringe: counted by the watch, never sent to the pump.
+    case externalInsulin(units: Decimal, carbs: Decimal, at: Date)
     case startAdjustment(WatchLoanAdjustmentChange.Kind, presetID: String)
     case cancelOverride
     case cancelTempTarget
@@ -81,16 +83,29 @@ enum WatchLoanTreatment: Codable, Equatable, Hashable {
         case .cancelOverride,
              .cancelTempTarget,
              .carbs,
+             .externalInsulin,
              .startAdjustment: return false
         }
     }
 
-    /// How long a request stays valid after the phone issued it; carbs keep their entry time and never expire.
+    /// Insulin of either kind: a new dose waits until the watch has counted the last one.
+    var isInsulin: Bool {
+        switch self {
+        case .bolus,
+             .externalInsulin: return true
+        default: return false
+        }
+    }
+
+    /// How long a request stays valid after the phone issued it; carbs and external insulin keep
+    /// their entry time and never expire.
     var lifetime: TimeInterval? {
         switch self {
         // a late cancel still names its bolus, so it can't stop a newer one
+        // external insulin is already in the body: counted late is better than never
         case .cancelBolus,
-             .carbs: return nil
+             .carbs,
+             .externalInsulin: return nil
         case .cancelOverride,
              .cancelTempTarget,
              .startAdjustment: return WatchLoanTreatmentRequest.queuedLifetime

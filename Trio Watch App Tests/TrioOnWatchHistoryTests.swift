@@ -24,7 +24,7 @@ import Testing
             endDate: date.addingTimeInterval(60),
             value: units,
             unit: .units,
-            decisionId: nil,
+            doseId: nil,
             deliveredUnits: mutable ? nil : units,
             syncIdentifier: id,
             automatic: automatic,
@@ -68,7 +68,7 @@ import Testing
                 endDate: ago(25),
                 value: 0.9,
                 unit: .unitsPerHour,
-                decisionId: nil
+                doseId: nil
             ))
         ]
         let entries = TrioOnWatchHistoryEntry.entries(
@@ -98,7 +98,7 @@ import Testing
             endDate: now.addingTimeInterval(60),
             value: 2,
             unit: .units,
-            decisionId: nil,
+            doseId: nil,
             deliveredUnits: 0.5,
             syncIdentifier: "running",
             automatic: false,

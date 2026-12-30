@@ -42,6 +42,8 @@ import WidgetKit
     var fatAmount: Int = 0
     var proteinAmount: Int = 0
     var bolusAmount: Double = 0.0
+    /// Set when the entry is insulin given without the pump. Never remembered.
+    var isExternalInsulin = false
     var confirmationProgress: Double = 0.0
     /// Last time the user opened or changed a carbs/bolus entry; nil when no entry is in progress
     @ObservationIgnored private(set) var entryEditedAt: Date?
@@ -283,6 +285,7 @@ import WidgetKit
     /// Ends the entry: clears amounts, the recommendation and the confirmation progress
     func clearEntry() {
         bolusAmount = 0
+        isExternalInsulin = false
         carbsAmount = 0
         fatAmount = 0
         proteinAmount = 0

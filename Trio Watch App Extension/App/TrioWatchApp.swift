@@ -40,13 +40,16 @@ import WatchKit
 
 @MainActor enum WatchBackgroundRefresh {
     private static let interval: TimeInterval = 15 * 60
+    /// While Trio on Watch loops: past the next reading and the wait for the phone's copy of it. Every loop moves it
+    /// on, so it fires only when a reading brought none.
+    private static let missedReadingInterval: TimeInterval = 5.5 * 60
     private static let settleTimeout: TimeInterval = 5
     private static let settlePoll: TimeInterval = 0.25
 
     static func schedule() {
         guard !WatchCGMHost.shared.isReadingDirectly else { return }
         WKApplication.shared().scheduleBackgroundRefresh(
-            withPreferredDate: Date(timeIntervalSinceNow: interval),
+            withPreferredDate: Date(timeIntervalSinceNow: WatchLoanRuntime.ownsSensor ? missedReadingInterval : interval),
             userInfo: nil
         ) { error in
             if let error = error {

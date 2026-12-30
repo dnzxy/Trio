@@ -10,11 +10,35 @@ extension WatchState {
         guard refuseIfExpired(at: now) == false else { return }
 
         let carbs = carbsAmount
+        let isExternal = isExternalInsulin
         clearEntry()
         if carbs > 0 {
             sendCarbsRequest(carbs, now)
         }
-        sendBolusRequest(amount)
+        if isExternal {
+            sendExternalInsulinRequest(amount, now)
+        } else {
+            sendBolusRequest(amount)
+        }
+    }
+
+    /// Asks the phone to log insulin the pump didn't give
+    func sendExternalInsulinRequest(_ amount: Decimal, _ date: Date = Date()) {
+        guard isAllowedByUsageMode(\.allowsTreatments, .treatments, action: "External insulin") else { return }
+        guard amount > 0 else {
+            handleRequestNotSent(Self.invalidBolusAmountMessage)
+            return
+        }
+        guard let session = reachableSession(.treatments, notSentLog: "External insulin not sent, phone unreachable")
+        else { return }
+
+        WatchLogger.shared.info(.treatments, "External insulin of \(amount) U requested")
+
+        let message: [String: Any] = [
+            WatchMessageKeys.externalInsulin: amount,
+            WatchMessageKeys.date: date.timeIntervalSince1970
+        ]
+        send(message, on: session, .treatments, failureLog: "Sending external insulin failed")
     }
 
     /// Sends a carbs-only entry ("Log Carbs"). Refuses an entry older than `entryLifetime` and clears it instead.

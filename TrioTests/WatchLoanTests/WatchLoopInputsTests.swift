@@ -194,7 +194,7 @@ import Testing
                     endDate: bolusDate.addingTimeInterval(80),
                     value: 2.0,
                     unit: .units,
-                    decisionId: nil,
+                    doseId: nil,
                     deliveredUnits: 2.0,
                     automatic: false,
                     isMutable: false
@@ -210,7 +210,7 @@ import Testing
                     endDate: tempDate.addingTimeInterval(30 * 60),
                     value: 1.25,
                     unit: .unitsPerHour,
-                    decisionId: nil,
+                    doseId: nil,
                     automatic: true,
                     isMutable: true
                 ),
@@ -251,7 +251,7 @@ import Testing
                 endDate: date,
                 value: 0.33,
                 unit: .units,
-                decisionId: nil,
+                doseId: nil,
                 deliveredUnits: 0.33
             )),
             storedAt: date,
@@ -262,7 +262,7 @@ import Testing
         #expect(abs(Double(truncating: (smb.first?.amount ?? 0) as NSNumber) - 0.35) < 1E-9)
 
         let scheduled = WatchLoopInputs.pumpHistoryEvents(
-            event(DoseEntry(type: .basal, startDate: date, endDate: date, value: 1, unit: .unitsPerHour, decisionId: nil)),
+            event(DoseEntry(type: .basal, startDate: date, endDate: date, value: 1, unit: .unitsPerHour, doseId: nil)),
             storedAt: date,
             bolusIncrement: 0.05
         )
@@ -438,7 +438,7 @@ import Testing
                 endDate: date.addingTimeInterval(12),
                 value: 0.3,
                 unit: .units,
-                decisionId: nil,
+                doseId: nil,
                 deliveredUnits: mutable ? nil : 0.3,
                 automatic: true,
                 isMutable: mutable

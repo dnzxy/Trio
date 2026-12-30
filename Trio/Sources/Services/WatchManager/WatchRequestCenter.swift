@@ -47,6 +47,7 @@ struct WatchRequest: Identifiable, Equatable {
         case .bolus,
              .cancelBolus,
              .carbs,
+             .externalInsulin,
              .resume,
              .suspend: return nil
         }
@@ -68,6 +69,18 @@ struct WatchRequest: Identifiable, Equatable {
             )
         case let .carbs(grams, _):
             return String(localized: "Carbs: \(grams.formatted()) g", comment: "Request sent to Apple Watch; grams of carbs")
+        case let .externalInsulin(units, carbs, _):
+            let insulin = units.formatted(.insulin) + String(localized: " U", comment: "Insulin unit")
+            guard carbs > 0 else {
+                return String(
+                    localized: "External insulin: \(insulin)",
+                    comment: "Request sent to Apple Watch; the value is insulin with unit"
+                )
+            }
+            return String(
+                localized: "External insulin: \(insulin), carbs: \(carbs.formatted()) g",
+                comment: "Request sent to Apple Watch; the values are insulin with its unit and grams of carbs"
+            )
         case .startAdjustment:
             return String(localized: "Start \(presetName ?? "")", comment: "Request sent to Apple Watch; a preset's name")
         case .cancelOverride,
@@ -90,7 +103,8 @@ struct WatchRequest: Identifiable, Equatable {
         case .done:
             switch treatment {
             case .bolus: return String(localized: "Your watch started the bolus.", comment: "A request to Apple Watch was done")
-            case .carbs: return String(localized: "Saved on your watch.", comment: "A request to Apple Watch was done")
+            case .carbs,
+                 .externalInsulin: return String(localized: "Saved on your watch.", comment: "A request to Apple Watch was done")
             case .startAdjustment: return String(
                     localized: "Started on your watch.",
                     comment: "A request to Apple Watch was done"
@@ -140,11 +154,11 @@ struct WatchRequest: Identifiable, Equatable {
         requests.last { $0.adjustmentKind == kind }
     }
 
-    /// False while the watch still works on the same request, and on any bolus for a new one: never two at once.
+    /// False while the watch still works on the same request, and on any insulin for a new dose: never two at once.
     func canSend(_ treatment: WatchLoanTreatment) -> Bool {
         !requests.contains { request in
             guard request.isRunning else { return false }
-            if case .bolus = treatment, case .bolus = request.treatment { return true }
+            if treatment.isInsulin, request.treatment.isInsulin { return true }
             return request.treatment == treatment
         }
     }
@@ -179,6 +193,16 @@ struct WatchRequest: Identifiable, Equatable {
             }
         } else if let failed = requests.first(where: { $0.id == id }) {
             onProblem(failed)
+        }
+        return result
+    }
+
+    /// For callers that can't wait long, such as Shortcuts. Nil when there is no answer yet; the request goes on.
+    func send(_ treatment: WatchLoanTreatment, waitingUpTo seconds: Int) async -> Result? {
+        var result: Result?
+        Task { result = await send(treatment) }
+        for _ in 0 ..< seconds * 4 where result == nil {
+            try? await Task.sleep(for: .milliseconds(250))
         }
         return result
     }

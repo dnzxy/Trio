@@ -62,12 +62,10 @@ extension WatchLoanHost {
         decided?(carbsSaved)
         if let accepted {
             await followDelivery(accepted, units: units)
-            if cycleSkippedForBolus, accepted.status.bolusState == .noBolus {
-                await runCycle(trigger: .bolusFinished)
-                return
-            }
             // the phone shows the bolus until it hears it ended
-            return await serially { await self.sendRecordsWhileHolding() }
+            await serially { await self.sendRecordsWhileHolding() }
+            if cycleSkippedForBolus, accepted.status.bolusState == .noBolus { await runCycle(trigger: .bolusFinished) }
+            return
         }
         await serially { await self.sendRecordsIfReachable() }
     }
@@ -108,10 +106,18 @@ extension WatchLoanHost {
         }
         if pump.status.bolusState != .noBolus {
             WatchLogger.shared.info(.bolus, "Watch bolus of \(units) U waits for the running bolus to finish")
-            for _ in 0 ..< Int(WatchLoanTreatmentRequest.bolusWaitLimit) where pump.status.bolusState != .noBolus {
+            for second in 0 ..< Int(WatchLoanTreatmentRequest.bolusWaitLimit) where pump.status.bolusState != .noBolus {
+                if second % 30 == 0 { await settleFinishedBolus(pump) }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard pump.status.bolusState == .noBolus else {
+                if isPastBolusEnd(pump) {
+                    bolus = .failed(String(
+                        localized: "The pump hasn't confirmed the last command. Check recent doses before trying again.",
+                        comment: "Watch bolus failure"
+                    ))
+                    return nil
+                }
                 bolus = .failed(String(
                     localized: "A bolus is still running. Nothing was given. Try again when it has finished.",
                     comment: "Watch bolus failure"
@@ -188,23 +194,47 @@ extension WatchLoanHost {
         return nil
     }
 
-    /// Accepted, then delivering until the pump reports no bolus running. The phone hears of it at the start, and every
-    /// few seconds while it can be reached.
+    private func isPastBolusEnd(_ pump: LoanPump) -> Bool {
+        guard case let .inProgress(dose) = pump.status.bolusState else { return false }
+        return env.now().timeIntervalSince(dose.endDate) >= WatchLoopPolicy.bolusEndMargin
+    }
+
+    /// Asks the pump about a bolus that should be over: once the link was cut, the kit shows it running until the next
+    /// status read. False when the pump didn't answer.
+    @discardableResult func settleFinishedBolus(_ pump: LoanPump) async -> Bool {
+        guard isPastBolusEnd(pump) else { return true }
+        let before = pump.lastSync
+        let synced = await withCheckedContinuation { (continuation: CheckedContinuation<Date?, Never>) in
+            pump.readStatusIfOlder(than: 0) { continuation.resume(returning: $0) }
+        }
+        let finished = pump.status.bolusState == .noBolus
+        WatchLogger.shared.info(.bolus, "Bolus past its end: \(finished ? "the pump says it finished" : "not confirmed yet")")
+        return finished || synced != before
+    }
+
+    /// Accepted, then delivering until the pump reports no bolus running. The phone hears of it at the start and counts
+    /// on by the clock.
     private func followDelivery(_ pump: LoanPump, units: Decimal) async {
         bolus = .delivering
         bolusDelivery = WatchLoanBolusProgress(units: units, delivered: 0, startedAt: env.now())
+        bolusDelivery?.duration = pump.estimatedDuration(toBolus: NSDecimalNumber(decimal: units).doubleValue)
         await sendRecordsWhileHolding()
         let reporter = pump.createBolusProgressReporter(reportingOn: .main)
         for second in 0 ..< 600 {
             guard pump.status.bolusState != .noBolus, bolus != .cancelled else { break }
-            if let delivered = reporter?.progress.deliveredUnits {
+            if bolusDelivery?.isAwaitingPump(at: env.now()) == true {
+                bolusDelivery?.delivered = units
+                if second % 30 == 0 { await settleFinishedBolus(pump) }
+            } else if let delivered = reporter?.progress.deliveredUnits {
                 bolusDelivery?.delivered = Decimal(delivered)
             }
-            if second > 0, second % 5 == 0 { await sendRecordsIfReachable() }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         bolusDelivery = nil
-        if bolus == .delivering {
+        if bolus == .delivering, pump.status.bolusState != .noBolus {
+            bolus = .uncertain
+            WatchLogger.shared.warning(.bolus, "Watch bolus not confirmed finished")
+        } else if bolus == .delivering {
             bolus = .done
             WatchLogger.shared.info(.bolus, "Watch bolus delivered")
         }
@@ -253,6 +283,61 @@ extension WatchLoanHost {
         decided?(saved)
         await runCycle(trigger: .user)
         return saved
+    }
+
+    struct ExternalInsulinOutcome: Equatable {
+        let id: UUID
+        /// Nil once saved.
+        let problem: String?
+    }
+
+    /// Insulin the pump didn't give, with optional carbs: counted from the next cycle on, never sent to the pump.
+    /// Nil when saved, else why not. `decided` hears it before the cycle.
+    @discardableResult func addExternalInsulin(
+        _ units: Decimal,
+        carbs: Decimal = 0,
+        at date: Date? = nil,
+        id: UUID = UUID(),
+        decided: ((String?) -> Void)? = nil
+    ) async -> String? {
+        var problem: String? = String(
+            localized: "Trio on Watch could not save it. Nothing was done.",
+            comment: "Refusal of a request from iPhone during Trio on Watch"
+        )
+        await serially {
+            guard case .holding = self.state, let snapshot = self.snapshot, units > 0 else { return }
+            let limit = snapshot.oref.pumpSettings.maxBolus * PumpSettings.maxExternalFactor
+            guard units <= limit else {
+                problem = String(
+                    localized: "More than the limit of \(WatchLoanAlerts.insulin(limit)) for external insulin. Nothing was saved.",
+                    comment: "Refusal of an external insulin entry during Trio on Watch; the value is insulin with its unit"
+                )
+                return
+            }
+            let now = self.env.now()
+            let at = min(date ?? now, now)
+            let (records, entry) = (self.records, carbs > 0 ? Self.carbsEntry(carbs, at: date ?? now) : nil)
+            do {
+                try await WatchLoanFiles.io {
+                    try records.storeExternalInsulin(
+                        units: units, at: at, id: id, carbs: entry, now: now
+                    )
+                }
+                problem = nil
+                WatchLogger.shared.info(
+                    .treatments,
+                    "External insulin of \(units) U logged, carbs \(carbs) g"
+                )
+                await self.sendRecordsWhileHolding()
+            } catch {
+                WatchLogger.shared.error(.treatments, "Storing external insulin failed", error: error)
+                self.alerts.postNotSaved()
+            }
+        }
+        externalInsulinOutcome = .init(id: id, problem: problem)
+        decided?(problem)
+        if problem == nil { await runCycle(trigger: .user) }
+        return problem
     }
 
     static func carbsEntry(_ grams: Decimal, at date: Date) -> CarbsEntry {
@@ -413,6 +498,10 @@ extension WatchLoanHost {
             await requestBolus(units: rounded, carbs: carbs) { answer(self.bolusOutcomeForPhone(carbsSaved: $0)) }
         case let .carbs(grams, at):
             await addCarbs(grams, at: at) { answer($0 ? .done : .refused(reason: notSaved)) }
+        case let .externalInsulin(units, carbs, at):
+            await addExternalInsulin(units, carbs: carbs, at: at, id: request.requestID) { problem in
+                answer(problem.map { .refused(reason: $0) } ?? .done)
+            }
         case let .startAdjustment(kind, presetID):
             let notStarted = String(
                 localized: "Apple Watch could not start it. Only presets that existed when Trio on Watch started can be used.",
@@ -488,6 +577,7 @@ extension WatchLoanHost {
         switch treatment {
         case let .bolus(units, carbs): return "bolus \(units) U, carbs \(carbs) g"
         case let .carbs(grams, _): return "carbs \(grams) g"
+        case let .externalInsulin(units, carbs, _): return "external \(units) U, carbs \(carbs) g"
         case let .startAdjustment(kind, _): return "start \(kind.rawValue)"
         case .cancelOverride: return "cancel override"
         case .cancelTempTarget: return "cancel temp target"

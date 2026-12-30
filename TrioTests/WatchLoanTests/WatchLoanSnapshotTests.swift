@@ -10,7 +10,7 @@ import Testing
     static let appBuild = "1.0.2 (1)"
     static let requestID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
 
-    static func plist(_ configuration: SharedDeviceConfiguration) throws -> Data {
+    static func plist(_ configuration: SharedPluginConfiguration) throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: configuration.rawValue, format: .binary, options: 0)
     }
 
@@ -54,7 +54,7 @@ import Testing
             glucoseAlarms: glucoseAlarms,
             glucoseAlarmConfiguration: GlucoseAlertConfiguration(),
             pumpExport: try plist(LoanPumpDouble().exportConfiguration()),
-            cgmExport: try plist(SharedDeviceConfiguration(
+            cgmExport: try plist(SharedPluginConfiguration(
                 managerIdentifier: "G7CGMManager",
                 asOf: now,
                 state: ["sensorID": "AB1234", "version": 1]

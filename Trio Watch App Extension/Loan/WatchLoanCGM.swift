@@ -10,7 +10,6 @@ import WatchKit
     /// The phone's export the manager reads: the watch's own reading takes the manager back for it. Saved too, or after a
     /// relaunch the manager is deleted at End and the watch asks to pair until the sensor's next connection.
     private var builtFrom: [String: Any]?
-    private let delegateQueue = DispatchQueue(label: "org.nightscout.Trio.watch.cgm")
     private nonisolated let linkEvents = LinkEventClock()
     /// shortcut: in memory only, so a relaunch forgets timed sensor alerts it may need to retract at End; persist if
     /// a stale sensor notice after a loan is reported.
@@ -47,7 +46,7 @@ import WatchKit
 
     func adopt(export: Data) async {
         guard let raw = WatchLoanSnapshot.configuration(from: export),
-              let configuration = SharedDeviceConfiguration(rawValue: raw)
+              let configuration = SharedPluginConfiguration(rawValue: raw)
         else {
             WatchLogger.shared.error(.cgm, "No CGM configuration in the grant")
             return
@@ -134,7 +133,6 @@ import WatchKit
 
     private func install(_ manager: any WatchReadableCGM) {
         manager.setWatchPairingAllowed(WKApplication.shared().applicationState == .active)
-        manager.delegateQueue = delegateQueue
         manager.cgmManagerDelegate = self
         self.manager = manager
     }
@@ -200,7 +198,7 @@ extension WatchLoanCGM: CGMManagerDelegate {
     nonisolated func cgmManager(_: CGMManager, hasNew _: [PersistedCgmEvent]) {}
     nonisolated func cgmManagerWantsDeletion(_: CGMManager) async {}
 
-    nonisolated func cgmManagerDidUpdateState(_ manager: CGMManager) {
+    nonisolated func cgmManagerDidUpdateState(_ manager: CGMManager) async {
         save(manager)
     }
 

@@ -225,6 +225,24 @@ final class WatchLoanAlerts {
         WatchLogger.shared.warning(.loop, "Bluetooth background limit near or reached")
     }
 
+    func postRestartWatch() {
+        notifier.post(
+            id: "trio.loan.restartWatch",
+            title: String(
+                localized: "Restart your watch",
+                comment: "Watch alert title when watchOS keeps cutting the pump connection"
+            ),
+            body: String(
+                localized: "Your watch is blocking the pump connection. Take the pump back on your iPhone, then restart your watch. Until then, keep Trio open on your watch.",
+                comment: "Watch alert body when watchOS keeps cutting the pump connection"
+            ),
+            at: nil,
+            timeSensitive: true,
+            category: nil
+        )
+        WatchLogger.shared.warning(.loop, "watchOS keeps cutting the pump link in the background; user told to restart the watch")
+    }
+
     static func isBluetoothBudgetError(_ error: Error) -> Bool {
         var current: NSError? = error as NSError
         while let error = current {

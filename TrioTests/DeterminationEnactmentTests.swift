@@ -75,8 +75,17 @@ import Testing
         }
     }
 
-    private func dosingValues(of id: UUID) async throws -> (NSDecimalNumber?, TimeInterval?, NSDecimalNumber?)? {
+    private func dosingValues(of id: UUID) async throws -> (NSDecimalNumber?, TimeInterval?, NSDecimalNumber?, UUID, UUID)? {
         try await BaseAPSManager.dosingValues(ofDeterminationWithID: id, on: coreDataStack.newTaskContext())
+    }
+
+    private func savedDoseIds(of id: UUID) async throws -> (tempBasal: UUID?, smb: UUID?)? {
+        let context = coreDataStack.newTaskContext()
+        return try await context.perform {
+            let request = OrefDetermination.fetchRequest() as NSFetchRequest<OrefDetermination>
+            request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
+            return try context.fetch(request).first.map { ($0.tempBasalDoseId, $0.smbDoseId) }
+        }
     }
 
     @Test("Failed determination save throws and leaves nothing to enact") func failedSaveIsNotEnacted() async throws {
@@ -121,5 +130,7 @@ import Testing
         #expect(values.0?.doubleValue == 1.5)
         #expect(abs((values.1 ?? 0) - 30 * 60) < 0.001)
         #expect(values.2?.doubleValue == 0.5)
+        let saved = try #require(try await savedDoseIds(of: id))
+        #expect(values.3 == saved.tempBasal && values.4 == saved.smb, "each dose carries its determination's id")
     }
 }

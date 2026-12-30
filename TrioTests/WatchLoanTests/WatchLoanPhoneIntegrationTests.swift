@@ -140,15 +140,15 @@ import Testing
             pumpEvents: [
                 Self.record(now.addingTimeInterval(-240), DoseEntry(
                     type: .bolus, startDate: now.addingTimeInterval(-240), endDate: now.addingTimeInterval(-200),
-                    value: 1, unit: .units, decisionId: nil, deliveredUnits: 1
+                    value: 1, unit: .units, doseId: nil, deliveredUnits: 1
                 )),
                 Self.record(now.addingTimeInterval(-1800), DoseEntry(
                     type: .tempBasal, startDate: now.addingTimeInterval(-1800), endDate: now.addingTimeInterval(-600),
-                    value: 1.5, unit: .unitsPerHour, decisionId: nil, deliveredUnits: 0.5
+                    value: 1.5, unit: .unitsPerHour, doseId: nil, deliveredUnits: 0.5
                 )),
                 Self.record(now.addingTimeInterval(-600), DoseEntry(
                     type: .tempBasal, startDate: now.addingTimeInterval(-600), endDate: now.addingTimeInterval(1200),
-                    value: 2, unit: .unitsPerHour, decisionId: nil, isMutable: true
+                    value: 2, unit: .unitsPerHour, doseId: nil, isMutable: true
                 ))
             ],
             runningTemp: nil,
@@ -186,7 +186,7 @@ import Testing
             endDate: start,
             value: 1,
             unit: .units,
-            decisionId: nil,
+            doseId: nil,
             deliveredUnits: 1,
             automatic: false
         )
@@ -218,7 +218,7 @@ import Testing
         )
         let start = Date().addingTimeInterval(-900)
         let dose = DoseEntry(
-            type: .bolus, startDate: start, endDate: start, value: 1, unit: .units, decisionId: nil, deliveredUnits: 1,
+            type: .bolus, startDate: start, endDate: start, value: 1, unit: .units, doseId: nil, deliveredUnits: 1,
             automatic: false
         )
         let booked = Self.record(start, dose, raw: "trio-watch-intent-\(UUID().uuidString)")
@@ -342,7 +342,7 @@ import Testing
             version: WatchLoanRecordBatch.currentVersion, batchID: UUID(), epoch: 1, sentAt: now,
             pumpEvents: [Self.record(now.addingTimeInterval(-1800), DoseEntry(
                 type: .tempBasal, startDate: now.addingTimeInterval(-1800), endDate: now.addingTimeInterval(-900),
-                value: 0.5, unit: .unitsPerHour, decisionId: nil, deliveredUnits: 0.1
+                value: 0.5, unit: .unitsPerHour, doseId: nil, deliveredUnits: 0.1
             ), raw: watchRaw)],
             runningTemp: nil, carbs: [], deletedCarbIDs: [], glucose: []
         ))
@@ -351,7 +351,7 @@ import Testing
             date: now.addingTimeInterval(-3600),
             dose: DoseEntry(
                 type: .tempBasal, startDate: now.addingTimeInterval(-3600), endDate: now.addingTimeInterval(-1800),
-                value: 1, unit: .unitsPerHour, decisionId: nil, isMutable: true
+                value: 1, unit: .unitsPerHour, doseId: nil, isMutable: true
             ),
             raw: Data("phone-temp".utf8),
             title: "temp"
@@ -423,7 +423,7 @@ import Testing
         #expect(host.double.commands.count == before, "nothing may reach the pump while the loop runs")
         #expect(await coordinator.state == .lending(epoch: 1, requestID: F.requestA))
 
-        host.double.enactTempBasal(decisionId: nil, unitsPerHour: 2.5, for: 1800) { _ in }
+        host.double.enactTempBasal(doseId: UUID(), unitsPerHour: 2.5, for: 1800) { _ in }
         await aps.loopGuard.finish()
         await lend.value
 
@@ -439,7 +439,7 @@ import Testing
         let clock = TestClock()
         let host = FakeLoanHost(clock: clock)
         host.double.status.bolusState = .inProgress(DoseEntry(
-            type: .bolus, startDate: Date(), endDate: Date().addingTimeInterval(30), value: 1, unit: .units, decisionId: nil
+            type: .bolus, startDate: Date(), endDate: Date().addingTimeInterval(30), value: 1, unit: .units, doseId: nil
         ))
         aps.pumpManager = host.double
         try? await Task.sleep(nanoseconds: 500_000_000)

@@ -57,8 +57,8 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
     // resolved late: the watch manager forwards loan messages to the coordinator
     var transport: WatchLoanTransport? { resolver.resolve(WatchManager.self) as? WatchLoanTransport }
 
-    private var sharedCGM: DeviceConfigurationSharing? {
-        guard let cgm = fetchGlucoseManager.cgmManager as? DeviceConfigurationSharing,
+    private var sharedCGM: (CGMManager & PluginConfigurationSharing)? {
+        guard let cgm = fetchGlucoseManager.cgmManager as? (CGMManager & PluginConfigurationSharing),
               cgm.isConfigurationSharingEnabled else { return nil }
         return cgm
     }
@@ -71,7 +71,7 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
     }
 
     /// When the shared sensor stops giving readings, for the kits the watch can read (a G7's grace period included).
-    private static func readingsEndAt(_ cgm: DeviceConfigurationSharing) -> Date? {
+    private static func readingsEndAt(_ cgm: PluginConfigurationSharing) -> Date? {
         switch cgm {
         case let g7 as G7CGMManager: return g7.sensorEndsAt
         case let g6 as G6CGMManager: return g6.state.sensorExpirationDate
@@ -80,7 +80,7 @@ final class BaseWatchLoanPhoneHost: WatchLoanPhoneHost, Injectable {
     }
 
     private var cgmSharing: CGMSharing {
-        guard let cgm = fetchGlucoseManager.cgmManager as? DeviceConfigurationSharing else { return .unsupported }
+        guard let cgm = fetchGlucoseManager.cgmManager as? PluginConfigurationSharing else { return .unsupported }
         return cgm.isConfigurationSharingEnabled ? .shared : .sharingOff
     }
 

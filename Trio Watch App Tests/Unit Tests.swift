@@ -218,11 +218,13 @@ import WatchKit
     private func enterMealBolus() {
         watchState.carbsAmount = 20
         watchState.bolusAmount = 3.0
+        watchState.isExternalInsulin = true
         watchState.confirmationProgress = 0.5
         watchState.markEntryEdited(at: entryStart)
     }
 
     private func expectEntryCleared() {
+        #expect(!watchState.isExternalInsulin, "the next entry is for the pump again")
         #expect(watchState.bolusAmount == 0)
         #expect(watchState.carbsAmount == 0)
         #expect(watchState.confirmationProgress == 0)
@@ -405,7 +407,7 @@ import WatchKit
         func manager(code: String?, localState: [String: Any]? = nil) throws -> any WatchReadableCGM {
             var state: [String: Any] = ["sensorID": "ABC123"]
             state["pairingCode"] = code
-            let shared = SharedDeviceConfiguration(managerIdentifier: "G7CGMManager", asOf: Date(), state: state)
+            let shared = SharedPluginConfiguration(managerIdentifier: "G7CGMManager", asOf: Date(), state: state)
             return try #require(watchCGMManager(adopting: shared, localState: localState))
         }
         let codeNeeded = String(localized: "Sensor code needed")

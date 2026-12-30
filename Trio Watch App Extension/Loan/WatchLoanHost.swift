@@ -118,11 +118,16 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     var bolus: BolusProgress = .idle
     /// The manual bolus the pump is giving, for the phone and the progress screen.
     var bolusDelivery: WatchLoanBolusProgress?
+    /// The last external insulin entry once decided, for the watch's own screen.
+    var externalInsulinOutcome: ExternalInsulinOutcome?
     /// The bolus waiting for `confirmBolus()` while `bolus` is `.needsConfirmation`.
     @ObservationIgnored var pendingBolus: (units: Decimal, checks: Set<BolusSafetyCheck>, issuedAt: Date)?
     var isCycleRunning = false
     /// A cycle came during a bolus and sent nothing: loop again once the watch's bolus is delivered.
     var cycleSkippedForBolus = false
+    /// Background pump links cut right after connecting since the last one that held; a relaunch starts over.
+    @ObservationIgnored var linkCuts: [Date] = []
+    @ObservationIgnored var linkCutNoticeAt: Date?
     /// The watch's own snooze and the epoch it belongs to, observed so the snooze page updates at once.
     var savedSnooze = UserDefaults.standard.dictionary(forKey: WatchLoanHost.snoozeKey)
     /// Counts record batches sent, so a cycle that stopped early can tell it sent none.
@@ -530,7 +535,7 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
             return
         }
         guard let snapshot, let raw = WatchLoanSnapshot.configuration(from: snapshot.pumpExport),
-              let configuration = SharedDeviceConfiguration(rawValue: raw)
+              let configuration = SharedPluginConfiguration(rawValue: raw)
         else {
             WatchLogger.shared.error(.loop, "Adopt failed: no pump export in the grant")
             followUps.append(.takeControlResult(succeeded: false))
@@ -577,7 +582,6 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
     }
 
     private func install(_ manager: LoanPump) {
-        manager.delegateQueue = DispatchQueue(label: "org.nightscout.Trio.watch.pump")
         manager.pumpManagerDelegate = pumpDelegate
         // its heartbeat is a delayed connect, which watchOS fires minutes late; the CGM reading wakes the watch
         manager.setMustProvideBLEHeartbeat(false)
@@ -673,6 +677,20 @@ final class NoBackgroundActivity: LoanBackgroundActivity {
 
     func pumpStateNotSaved() {
         alerts.postNotSaved()
+    }
+
+    /// watchOS cuts every background link once an app used up its Bluetooth wakes; only a restart of the watch clears
+    /// that. With Trio in front links still hold, so one that does there says nothing.
+    func notePumpLink(cut: Bool) {
+        guard case .holding = state, !env.isForeground() else { return }
+        guard cut else { return linkCuts.removeAll() }
+        let now = env.now()
+        linkCuts = linkCuts.filter { now.timeIntervalSince($0) < WatchLoopPolicy.linkCutWindow } + [now]
+        guard linkCuts.count >= WatchLoopPolicy.linkCutCount,
+              now.timeIntervalSince(linkCutNoticeAt ?? .distantPast) >= WatchLoopPolicy.linkCutNoticeRepeat
+        else { return }
+        linkCutNoticeAt = now
+        alerts.postRestartWatch()
     }
 
     func deviceError(_ error: Error) {

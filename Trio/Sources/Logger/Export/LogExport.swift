@@ -1,12 +1,13 @@
 import CoreData
 import Foundation
 import LoopKit
-import OSLog
 import Swinject
 import TidepoolServiceKit
 import UIKit
 
 final class LogExport: Injectable {
+    typealias TraceReader = @Sendable(_ sources: [String: String], _ window: DateInterval) -> [LogLine]
+
     enum Kind {
         case all
         case pump
@@ -35,6 +36,7 @@ final class LogExport: Injectable {
     private let appLog: () -> any LogSink
     private let managers: (@MainActor() -> (pump: DeviceManager?, cgm: DeviceManager?))?
     private let traceSubsystems: [String: [String]]
+    private let readTraces: TraceReader
     private let coreDataStack: CoreDataStack?
     private let storedValues: SensitiveValues
     private let requestWatchLogs: (() async -> Void)?
@@ -43,6 +45,7 @@ final class LogExport: Injectable {
         appLog = { TrioLogger.sink }
         managers = nil
         traceSubsystems = OSLogCapture.subsystems
+        readTraces = { OSLogCapture.lines(sources: $0, in: $1) }
         coreDataStack = CoreDataStack.shared
         storedValues = SensitiveValues()
         requestWatchLogs = { await WatchLogIngest.shared.requestLatest() }
@@ -56,11 +59,14 @@ final class LogExport: Injectable {
         cgm: DeviceManager?,
         storedValues: SensitiveValues = SensitiveValues(),
         coreDataStack: CoreDataStack? = nil,
-        requestWatchLogs: (() async -> Void)? = nil
+        requestWatchLogs: (() async -> Void)? = nil,
+        traceSubsystems: [String: [String]] = [:],
+        readTraces: @escaping TraceReader = { _, _ in [] }
     ) {
         self.appLog = { appLog }
         managers = { (pump, cgm) }
-        traceSubsystems = [:]
+        self.traceSubsystems = traceSubsystems
+        self.readTraces = readTraces
         self.coreDataStack = coreDataStack
         self.storedValues = storedValues
         self.requestWatchLogs = requestWatchLogs
@@ -79,7 +85,7 @@ final class LogExport: Injectable {
             let size = (try? archive.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             info(
                 .storage,
-                "Log file prepared in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, zipped in \(String(format: "%.1f", Date().timeIntervalSince(written))) s, \(size / 1024) KB"
+                "Log file prepared in \(Self.seconds(since: started)) s, zipped in \(Self.seconds(since: written)) s, \(size / 1024) KB"
             )
             await backgroundTask.end()
             return archive
@@ -142,15 +148,19 @@ final class LogExport: Injectable {
                 traceLabels[subsystem] = label
             }
         }
+        let traceSources = traceLabels
+        // Every read scans the whole system log, so read once and alongside the other sources
+        async let pendingTraces = Self.traces(from: traceSources, in: window, using: readTraces)
         let filter: String? = kind == .all ? nil : deviceLabels.keys.first
         let appLog = kind == .all ? self.appLog() : nil
         if appLog != nil {
             await requestWatchLogs?()
         }
         await appLog?.flush()
-        let traceStore = traceLabels.isEmpty ? nil : try? OSLogStore(scope: .currentProcessIdentifier)
         let redactor = Redactor(exactValues: try await sensitiveValues(in: window))
         let algorithmStack = kind == .all ? coreDataStack : nil
+        debug(.storage, "Watch logs and device identifiers ready in \(Self.seconds(since: now)) s")
+        let traces = await pendingTraces
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("\(header.title) \(Self.fileStamp(now)).txt")
@@ -164,15 +174,29 @@ final class LogExport: Injectable {
                     Self.line(for: $0, source: deviceLabels[$0.managerIdentifier] ?? $0.managerIdentifier)
                 }
             }
-            if let traceStore {
-                lines += OSLogCapture.lines(from: traceStore, sources: traceLabels, in: slice)
-            }
+            lines += traces
             if let algorithmStack {
                 lines += await Self.algorithmLines(in: slice, from: algorithmStack)
             }
             return lines
         }
         return url
+    }
+
+    private static func traces(
+        from sources: [String: String],
+        in window: DateInterval,
+        using read: TraceReader
+    ) async -> [LogLine] {
+        guard !sources.isEmpty else { return [] }
+        let started = Date()
+        let lines = read(sources, window)
+        debug(.storage, "Read \(lines.count) Bluetooth trace lines in \(seconds(since: started)) s")
+        return lines
+    }
+
+    private static func seconds(since date: Date) -> String {
+        String(format: "%.1f", Date().timeIntervalSince(date))
     }
 
     @MainActor private func currentManagers() -> (pump: DeviceManager?, cgm: DeviceManager?) {

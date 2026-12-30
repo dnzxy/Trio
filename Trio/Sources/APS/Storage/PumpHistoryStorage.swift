@@ -121,8 +121,9 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                 existingRows.compactMap { row in row.syncIdentifier.map { ($0, row) } },
                 uniquingKeysWith: { first, _ in first }
             )
+            // external doses always have their own identity: another dose at the same time is not the same dose
             var byTimestampAndType = Dictionary(
-                existingRows.map { row in
+                existingRows.filter { $0.bolus?.isExternal != true }.map { row in
                     (
                         TimestampAndType(
                             timestamp: row.timestamp ?? .distantPast,
@@ -151,8 +152,9 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                     isScheduledBasal: event.type == .basal
                 )
                 let syncIdentifier = event.dose?.syncIdentifier.flatMap { $0.isEmpty ? nil : $0 }
+                let isExternal = event.dose?.manuallyEntered == true && syncIdentifier != nil
                 let match = syncIdentifier.flatMap { bySyncIdentifier[$0] }
-                    ?? byTimestampAndType[fallbackKey]
+                    ?? (isExternal ? nil : byTimestampAndType[fallbackKey])
 
                 if let match = match {
                     assertedRows.insert(match.objectID)
@@ -169,11 +171,13 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                 newPumpEvent.timestamp = min(event.date, Date())
                 newPumpEvent.type = storedType.rawValue
                 newPumpEvent.syncIdentifier = syncIdentifier
+                newPumpEvent.doseId = event.dose?.doseId
                 newPumpEvent.isMutable = event.dose?.isMutable ?? false
                 newPumpEvent.isUploadedToNS = false
                 newPumpEvent.isUploadedToHealth = false
                 newPumpEvent.isUploadedToTidepool = false
-                if let dose = event.dose {
+                // as storeExternalInsulinEvent: an external dose has no pump insulin model
+                if let dose = event.dose, !isExternal {
                     self.applyInsulinSnapshot(to: newPumpEvent, insulinType: dose.insulinType)
                 }
 
@@ -193,9 +197,15 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                         dose.programmedUnits,
                         toIncrement: Double(self.settings.preferences.bolusIncrement)
                     ))
+                    if isExternal {
+                        // no pump steps to round to
+                        let amount = Decimal(algorithmValue: dose.programmedUnits) as NSDecimalNumber
+                        newBolusEntry.amount = amount
+                        newBolusEntry.programmedAmount = amount
+                    }
                     newBolusEntry.isExternal = dose.manuallyEntered
                     newBolusEntry.isProgrammedByPumpUI = dose.wasProgrammedByPumpUI
-                    newBolusEntry.isSMB = dose.automatic ?? true
+                    newBolusEntry.isSMB = isExternal ? false : dose.automatic ?? true
 
                 case .tempBasal:
                     guard let dose = event.dose else {
@@ -225,7 +235,7 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
                 if let syncIdentifier = newPumpEvent.syncIdentifier {
                     bySyncIdentifier[syncIdentifier] = newPumpEvent
                 }
-                byTimestampAndType[fallbackKey] = newPumpEvent
+                if !isExternal { byTimestampAndType[fallbackKey] = newPumpEvent }
                 assertedRows.insert(newPumpEvent.objectID)
             }
 
@@ -287,6 +297,7 @@ final class BasePumpHistoryStorage: PumpHistoryStorage, Injectable {
     /// values changed on an already-uploaded row, the upload flag resets and
     /// the re-POST replaces the NS document in place.
     private func updateMutablePumpEvent(_ event: PumpEventStored, with dose: DoseEntry) {
+        event.doseId = dose.doseId ?? event.doseId
         switch event.type {
         case PumpEventStored.EventType.bolus.rawValue:
             guard let bolus = event.bolus else { return }

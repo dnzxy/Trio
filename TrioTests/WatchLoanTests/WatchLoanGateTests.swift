@@ -159,7 +159,7 @@ import Testing
         let rig = try await Self.makeRig(owner: owner)
         let aps = rig.apsManager
         rig.spy.status.bolusState = .inProgress(DoseEntry(
-            type: .bolus, startDate: Date(), endDate: Date().addingTimeInterval(60), value: 1, unit: .units, decisionId: nil
+            type: .bolus, startDate: Date(), endDate: Date().addingTimeInterval(60), value: 1, unit: .units, doseId: nil
         ))
         aps.pumpManager = rig.spy
         var answer: (Bool, String)?
@@ -197,7 +197,7 @@ import Testing
         let aps = rig.apsManager
         rig.spy.status.basalDeliveryState = .tempBasal(DoseEntry(
             type: .tempBasal, startDate: Date(), endDate: Date().addingTimeInterval(1800), value: 1,
-            unit: .unitsPerHour, decisionId: nil, automatic: true
+            unit: .unitsPerHour, doseId: nil, automatic: true
         ))
         aps.pumpManager = rig.spy
         aps.isManualTempBasal = false

@@ -11,6 +11,8 @@ enum WatchMessageKeys {
     // Treatment Keys
     static let bolus = "bolus"
     static let carbs = "carbs"
+    /// Units given without the pump. Its own key, so it can never be taken for a pump bolus.
+    static let externalInsulin = "externalInsulin"
     static let cancelBolus = "cancelBolus"
     static let bolusCanceled = "bolusCanceled"
     static let bolusProgress = "bolusProgress"

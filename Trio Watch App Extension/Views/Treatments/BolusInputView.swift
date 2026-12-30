@@ -13,8 +13,14 @@ struct BolusInputView: View {
     @FocusState private var isCrownFocused: Bool
 
     private var effectiveBolusLimit: Double {
-        Double(truncating: state.maxBolus as NSNumber)
+        Double(truncating: maxUnits as NSNumber)
     }
+
+    private var maxUnits: Decimal {
+        state.isExternalInsulin ? state.maxBolus * PumpSettings.maxExternalFactor : state.maxBolus
+    }
+
+    private var tint: Color { state.isExternalInsulin ? .purple : .insulin }
 
     var trioBackgroundColor = LinearGradient(
         gradient: Gradient(colors: [Color.bgDarkBlue, Color.bgDarkerDarkBlue]),
@@ -31,11 +37,13 @@ struct BolusInputView: View {
         // offer a plain "Log Carbs" action instead of a dead-end disabled button.
         let isCarbsOnly = state.carbsAmount > 0 && adjustedBolusAmount <= 0
         // while the watch holds the pump, the phone's low-glucose warning (DD-8)
-        let lowWarning = isCarbsOnly ? nil : LoanTreatments.host?.lowGlucoseBolusWarning()
+        let lowWarning = isCarbsOnly || state.isExternalInsulin ? nil : LoanTreatments.host?.lowGlucoseBolusWarning()
         let actionButtonLabel = isCarbsOnly
             ? String(localized: "No Bolus, Log Carbs", comment: "Button Label to Log Carbs on Watch")
-            : lowWarning?
-            .shouldConfirm == true ? String(localized: "Ignore Warning and Enact Bolus") : String(localized: "Enact Bolus")
+            : state.isExternalInsulin ? String(localized: "Log External Insulin") : (
+                lowWarning?.shouldConfirm == true
+                    ? String(localized: "Ignore Warning and Enact Bolus") : String(localized: "Enact Bolus")
+            )
 
         VStack {
             if state.showBolusCalculationProgress {
@@ -110,10 +118,12 @@ struct BolusInputView: View {
                         .disabled(bolusAmount >= effectiveBolusLimit)
                     }.padding(.horizontal)
 
-                    Text("Insulin")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .padding(.bottom)
+                    Group {
+                        if state.isExternalInsulin { Text("External Insulin") } else { Text("Insulin") }
+                    }
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .padding(.bottom)
 
                     Spacer()
 
@@ -144,30 +154,42 @@ struct BolusInputView: View {
                         }
                     }
                     .buttonStyle(.bordered)
-                    .tint(Color.insulin)
+                    .tint(tint)
                     .disabled(!isCarbsOnly && (!(bolusAmount > 0.0) || bolusAmount > effectiveBolusLimit))
 
-                    Text(String(
-                        format: "\(String(localized: "Recommended:", comment: "Recommended bolus on Watch")) %.1f \(String(localized: "U", comment: "Insulin unit"))",
-                        NSDecimalNumber(decimal: state.recommendedBolus).doubleValue
-                    ))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    if !state.isExternalInsulin {
+                        Text(String(
+                            format: "\(String(localized: "Recommended:", comment: "Recommended bolus on Watch")) %.1f \(String(localized: "U", comment: "Insulin unit"))",
+                            NSDecimalNumber(decimal: state.recommendedBolus).doubleValue
+                        ))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
         .background(trioBackgroundColor)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Image(systemName: "syringe.fill")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 14, height: 14)
-                    .padding()
-                    .background(Color.insulin)
-                    .foregroundStyle(.white)
-                    .clipShape(Circle())
+                Button { state.isExternalInsulin.toggle() } label: {
+                    Image(systemName: state.isExternalInsulin ? "cross.vial.fill" : "syringe.fill")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 14, height: 14)
+                        .padding()
+                        .background(tint)
+                        .foregroundStyle(.white)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("External Insulin"))
+                .accessibilityAddTraits(state.isExternalInsulin ? .isSelected : [])
             }
+        }
+        .onChange(of: state.isExternalInsulin) { _, isExternal in
+            state.markEntryEdited()
+            // an amount given by pen never becomes a pump bolus
+            if !isExternal { bolusAmount = Double(truncating: NSDecimalNumber(decimal: state.recommendedBolus)) }
         }
         // The entry's 2 min clock restarts whenever the amount changes, including a recommendation landing
         .onChange(of: bolusAmount) { state.markEntryEdited() }
@@ -190,6 +212,8 @@ struct BolusInputView: View {
         }
         // Add onChange to update bolus amount when recommendation changes
         .onChange(of: state.recommendedBolus) { oldValue, newValue in
+            // The recommendation is for the pump
+            guard !state.isExternalInsulin else { return }
             // Only update if user hasn't modified the value OR if recommendation hasn't changed
             if bolusAmount == 0 || oldValue != newValue {
                 bolusAmount = Double(truncating: NSDecimalNumber(decimal: newValue))

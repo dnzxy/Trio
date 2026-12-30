@@ -202,6 +202,10 @@ enum WatchLoopInputs {
         switch type {
         case .bolus:
             guard let dose = event.dose else { return [] }
+            if dose.manuallyEntered {
+                // no pump steps to round to
+                return events(.bolus, bolus: (dose.programmedUnits, false, true))
+            }
             let increment = Double(truncating: bolusIncrement as NSNumber)
             // the phone stores the rounded dose as a Decimal and reads it back as a Double
             let amount = NSDecimalNumber(decimal: Decimal((dose.unitsInDeliverableIncrements / increment).rounded() * increment))
@@ -332,7 +336,8 @@ extension WatchLoopInputs {
 extension WatchDoseIntent {
     /// The kit recorded this command: a dose of its kind and amount near the time it was sent.
     func matches(_ dose: DoseEntry, pulseUnits: Double) -> Bool {
-        guard dose.startDate >= createdAt.addingTimeInterval(-60),
+        // an external dose of the same size says nothing about the pump
+        guard !dose.manuallyEntered, dose.startDate >= createdAt.addingTimeInterval(-60),
               dose.startDate <= createdAt.addingTimeInterval(WatchLoopInputs.doseMatchWindow)
         else { return false }
         switch kind {

@@ -18,6 +18,8 @@ protocol SupersedingDeviceControl: ExclusiveDeviceControl {
     var deliveredUnitsAreFinal: Bool { get }
     /// Whether a temp basal's last part of a pulse is lost when it ends, rather than carried over.
     var dropsPartialPulses: Bool { get }
+    /// Returns once the delegate has handled every call the kit made before now, such as booking a dose.
+    func delegateCallsFinished() async
     /// Forgets a pump a take-back can't reach (dead or removed), with its hand-off, so a new one can start.
     func forgetUnreachableDevice() async
     /// Whether this phone hears the pump, without connecting to it. Nil when it cannot tell.
@@ -103,7 +105,7 @@ final class WatchLoanPumpAdapter {
 
     func cancelTempBasal() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            manager.enactTempBasal(decisionId: nil, unitsPerHour: 0, for: 0) { error in
+            manager.enactTempBasal(doseId: UUID(), unitsPerHour: 0, for: 0) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }

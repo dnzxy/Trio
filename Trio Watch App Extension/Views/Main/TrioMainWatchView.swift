@@ -419,6 +419,9 @@ struct TrioMainWatchView: View {
             .navigationDestination(for: LoanCarbsSaved.self) { saved in
                 LoanCarbsSavedView(navigationPath: $navigationPath, saved: saved)
             }
+            .navigationDestination(for: LoanExternalInsulin.self) { entry in
+                LoanExternalInsulinView(navigationPath: $navigationPath, entry: entry)
+            }
             .navigationDestination(for: TrioOnWatchHistoryView.Filter.self) { filter in
                 TrioOnWatchHistoryView(status: TrioOnWatchSource.status ?? TrioOnWatchStatus(), now: Date(), filter: filter)
             }
@@ -498,6 +501,26 @@ struct TrioMainWatchView: View {
                 return AnyView(NavigationStack { TrioOnWatchHistoryDetail(entry: entry, carbs: history.carbs(with: entry)) })
             case .carbsSaved:
                 return AnyView(LoanCarbsSavedView(navigationPath: .constant(NavigationPath()), saved: LoanCarbsSaved(grams: 30)))
+            case let .externalInsulin(step):
+                return AnyView(
+                    NavigationStack {
+                        switch step {
+                        case .amount:
+                            BolusInputView(navigationPath: .constant(NavigationPath()), state: state)
+                        case .confirm:
+                            BolusConfirmationView(
+                                navigationPath: .constant(NavigationPath()),
+                                state: state,
+                                bolusAmount: .constant(2),
+                                confirmationProgress: .constant(0.4)
+                            )
+                        }
+                    }
+                    .onAppear {
+                        state.isExternalInsulin = true
+                        state.recommendedBolus = 2
+                    }
+                )
             case .adjustment:
                 return AnyView(LoanAdjustmentSheet(kind: .override, adjustment: status.override, stop: { true }))
             }

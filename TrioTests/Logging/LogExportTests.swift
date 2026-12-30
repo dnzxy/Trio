@@ -193,6 +193,41 @@ import Testing
         #expect(requests.withLock { $0 } == 1)
     }
 
+    @Test("Bluetooth traces are read once and land in time order") func readsTracesOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DeviceLogStore(
+            storageURL: directory.appendingPathComponent("logs/DeviceLog.sqlite"),
+            isProtectedDataAvailable: { true }
+        )
+        let windows = OSAllocatedUnfairLock(initialState: [DateInterval]())
+        let export = LogExport(
+            appLog: InMemoryLogSink(),
+            deviceLogStore: store,
+            pump: StubManager(),
+            cgm: nil,
+            traceSubsystems: ["com.example.pump": ["com.example.kit"]],
+            readTraces: { sources, window in
+                windows.withLock { $0.append(window) }
+                #expect(sources == ["com.example.kit": "Pump"])
+                return [1, 8, 20].map { (hours: Int) in
+                    LogLine(
+                        date: window.end.addingTimeInterval(-Double(hours) * 60 * 60),
+                        source: "Pump",
+                        text: "[trace] \(hours) h ago"
+                    )
+                }
+            }
+        )
+
+        let lines = try await Self.logLines(Self.contents(of: .all, in: Fixture(directory: directory, export: export)).text)
+
+        #expect(windows.withLock { $0.map(\.duration) } == [24 * 60 * 60])
+        #expect(lines.map { String($0.dropFirst(30)) } == [
+            "Pump [trace] 20 h ago", "Pump [trace] 8 h ago", "Pump [trace] 1 h ago"
+        ])
+    }
+
     @Test("Shared file is a zip named after the log") func sharesZip() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.directory) }

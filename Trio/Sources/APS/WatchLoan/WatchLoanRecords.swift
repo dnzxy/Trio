@@ -22,11 +22,27 @@ struct WatchLoanBolusProgress: Codable, Equatable {
     var delivered: Decimal
     /// When the pump took it; the phone's cancel names the bolus by this.
     var startedAt: Date
+    /// The pump's own estimate, in seconds; nil from older watch builds.
+    var duration: TimeInterval? = nil
 
     var fraction: Decimal { units > 0 ? min(1, delivered / units) : 0 }
 
-    /// The phone stops showing it then, in case the watch's report that it ended never arrived.
-    var shownUntil: Date { startedAt.addingTimeInterval(120 + 60 * NSDecimalNumber(decimal: units).doubleValue) }
+    /// By the clock, so the phone's bar moves while the watch app sleeps; the pump gives it at a steady rate.
+    func fraction(at now: Date) -> Decimal {
+        guard let duration, duration > 0 else { return fraction }
+        return min(1, max(0, Decimal(now.timeIntervalSince(startedAt) / duration)))
+    }
+
+    /// It should be over by now, but the pump hasn't said so yet.
+    func isAwaitingPump(at now: Date) -> Bool {
+        duration.map { now.timeIntervalSince(startedAt) >= $0 } ?? false
+    }
+
+    /// The phone stops showing it then, in case the watch's report that it ended never arrived. The watch asks
+    /// the pump `WatchLoopPolicy.bolusEndMargin` after the estimated end, and its answer needs time to get here.
+    var shownUntil: Date {
+        startedAt.addingTimeInterval(duration.map { $0 + 90 } ?? 120 + 60 * NSDecimalNumber(decimal: units).doubleValue)
+    }
 
     /// The batch clock drops sub-seconds.
     func isSame(startedAt other: Date) -> Bool { abs(startedAt.timeIntervalSince(other)) < 1 }

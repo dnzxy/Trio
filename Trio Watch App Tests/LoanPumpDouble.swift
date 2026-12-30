@@ -33,7 +33,11 @@ final class LoanPumpDouble: LoanPump {
     var makesDeliveryUncertainOnError = false
     var statusIsFresh = true
     var bolusDuration: TimeInterval = 0.2
-    /// At the next status read the kit settles an unconfirmed dose and reports it on its delegate queue, later.
+    /// Its data is recent enough to skip the read before a cycle, as Medtrum's is for 4.5 minutes.
+    var skipsCurrentRead = false
+    /// A status read finds the bolus finished, as after a link cut during it.
+    var statusEndsBolus = false
+    /// At the next status read the kit settles an unconfirmed dose and reports it to its delegate, later.
     var recoverOnStatus: DoseEntry?
 
     var isControlReleased = false
@@ -49,7 +53,7 @@ final class LoanPumpDouble: LoanPump {
         nil
     }
 
-    required convenience init?(adopting _: SharedDeviceConfiguration, localState _: [String: Any]?) {
+    required convenience init?(adopting _: SharedPluginConfiguration, localState _: [String: Any]?) {
         nil
     }
 
@@ -83,12 +87,20 @@ final class LoanPumpDouble: LoanPump {
     }
 
     func notifyState() {
-        delegateQueue.async { self.pumpManagerDelegate?.pumpManagerDidUpdateState(self) }
+        // from the main thread, as MedtrumKit does
+        DispatchQueue.main.async { self.pumpDelegate.notify { await $0?.pumpManagerDidUpdateState(self) } }
     }
 
-    func exportConfiguration() -> SharedDeviceConfiguration {
-        SharedDeviceConfiguration(managerIdentifier: "LoanPumpDouble", asOf: Date(), state: [:])
+    func exportConfiguration() -> SharedPluginConfiguration {
+        SharedPluginConfiguration(managerIdentifier: "LoanPumpDouble", asOf: Date(), state: [:])
     }
+
+    func exportStateReport() -> DeviceStateReport {
+        DeviceStateReport(managerIdentifier: "LoanPumpDouble", asOf: Date(), state: [:])
+    }
+
+    func syncDeviceState(from _: DeviceStateReport) async {}
+    func delegateCallsFinished() async { await pumpDelegate.notify { _ in }.value }
 
     func releaseControl() {
         releaseCalls += 1
@@ -137,8 +149,12 @@ final class LoanPumpDouble: LoanPump {
     var inSignalLoss: Bool { false }
     var isInoperable: Bool { false }
     var debugDescription: String { "LoanPumpDouble" }
-    var delegateQueue: DispatchQueue! = DispatchQueue(label: "double")
-    weak var pumpManagerDelegate: PumpManagerDelegate?
+    private let pumpDelegate = WeakSynchronizedDelegate<PumpManagerDelegate>()
+    var pumpManagerDelegate: PumpManagerDelegate? {
+        get { pumpDelegate.delegate }
+        set { pumpDelegate.delegate = newValue }
+    }
+
     var supportedBasalRates: [Double] { Self.onboardingSupportedBasalRates }
     var supportedBolusVolumes: [Double] { Self.onboardingSupportedBolusVolumes }
     var supportedMaximumBolusVolumes: [Double] { Self.onboardingSupportedMaximumBolusVolumes }
@@ -176,6 +192,7 @@ final class LoanPumpDouble: LoanPump {
             completion?(lastSync)
             return
         }
+        if skipsCurrentRead { return completion?(lastSync) ?? () }
         if statusIsFresh { lastSync = now() }
         if let dose = recoverOnStatus {
             recoverOnStatus = nil
@@ -195,6 +212,7 @@ final class LoanPumpDouble: LoanPump {
         aheadReads += 1
         commands.append("readStatusIfOlder")
         if statusIsFresh { lastSync = now() }
+        if statusEndsBolus { bolusState = .noBolus }
         completion(lastSync)
     }
 
@@ -213,7 +231,7 @@ final class LoanPumpDouble: LoanPump {
     func estimatedDuration(toBolus units: Double) -> TimeInterval { units * 40 }
 
     func enactBolus(
-        decisionId _: UUID?,
+        doseId _: UUID,
         units: Double,
         activationType: BolusActivationType,
         completion: @escaping (PumpManagerError?) -> Void
@@ -232,7 +250,7 @@ final class LoanPumpDouble: LoanPump {
             endDate: now.addingTimeInterval(bolusDuration),
             value: units,
             unit: .units,
-            decisionId: nil,
+            doseId: nil,
             deliveredUnits: units,
             automatic: activationType.isAutomatic
         )
@@ -249,7 +267,7 @@ final class LoanPumpDouble: LoanPump {
     }
 
     func enactTempBasal(
-        decisionId _: UUID?,
+        doseId _: UUID,
         unitsPerHour: Double,
         for duration: TimeInterval,
         completion: @escaping (PumpManagerError?) -> Void
@@ -268,7 +286,7 @@ final class LoanPumpDouble: LoanPump {
                 endDate: now.addingTimeInterval(duration),
                 value: unitsPerHour,
                 unit: .unitsPerHour,
-                decisionId: nil,
+                doseId: nil,
                 automatic: true,
                 isMutable: true
             )
@@ -306,29 +324,30 @@ final class LoanPumpDouble: LoanPump {
     func getSoundBaseURL() -> URL? { nil }
     func getSounds() -> [Alert.Sound] { [] }
 
-    /// The kit's way: queued on the delegate queue, not waited for.
+    /// The kit's way: queued for the delegate, not waited for.
     func reportLater(_ dose: DoseEntry) {
         let event = NewPumpEvent(date: dose.startDate, dose: dose, raw: Data(UUID().uuidString.utf8), title: "\(dose.type)")
-        delegateQueue.async {
-            self.pumpManagerDelegate?.pumpManager(
+        pumpDelegate.notify {
+            try? await $0?.pumpManager(
                 self,
                 hasNewPumpEvents: [event],
                 lastReconciliation: nil,
                 replacePendingEvents: false
-            ) { _ in }
+            )
         }
     }
 
     private func report(_ dose: DoseEntry) {
         let event = NewPumpEvent(date: dose.startDate, dose: dose, raw: Data(UUID().uuidString.utf8), title: "\(dose.type)")
         let semaphore = DispatchSemaphore(value: 0)
-        delegateQueue.async {
-            self.pumpManagerDelegate?.pumpManager(
+        pumpDelegate.notify {
+            try? await $0?.pumpManager(
                 self,
                 hasNewPumpEvents: [event],
                 lastReconciliation: nil,
                 replacePendingEvents: false
-            ) { _ in semaphore.signal() }
+            )
+            semaphore.signal()
         }
         semaphore.wait()
     }

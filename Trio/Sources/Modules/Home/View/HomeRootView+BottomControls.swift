@@ -491,7 +491,10 @@ extension Home.RootView {
                     + bolusTotal.formatted(.insulin)
                     + String(localized: " U", comment: "Insulin unit")
             let isBolusing = watchBolus != nil || state.bolusStatus == .inProgress
-            let bolusLabel = watchBolus != nil && state.isStoppingWatchBolus
+            let isChecking = watchBolus?.isAwaitingPump(at: Date()) == true
+            let bolusLabel = isChecking && !state.isStoppingWatchBolus
+                ? String(localized: "Checking with pump", comment: "Bolus bar once the bolus should be done")
+                : watchBolus != nil && state.isStoppingWatchBolus
                 ? String(
                     localized: "Your watch is stopping the bolus…",
                     comment: "Home bolus bar while Apple Watch cancels a bolus"
@@ -919,8 +922,12 @@ extension Home.RootView {
     @ViewBuilder func bottomControls() -> some View {
         VStack(spacing: HomeLayout.bottomZonePadding) {
             Group {
-                if let progress = state.bolusProgress ?? state.watchBolus?.fraction {
+                if let progress = state.bolusProgress {
                     bolusView(progress)
+                } else if let watchBolus = state.watchBolus {
+                    TimelineView(.periodic(from: watchBolus.startedAt, by: 1)) { context in
+                        bolusView(watchBolus.fraction(at: context.date))
+                    }
                 } else if let request = watchRequests?.shown {
                     watchRequestView(request)
                 } else {

@@ -151,7 +151,12 @@ extension WatchLoanHost {
         let since = now.addingTimeInterval(-6 * 60 * 60)
         let phone = snapshot.oref.pumpHistory
             .filter { $0.type == .bolus && $0.timestamp > since }
-            .map { TrioOnWatchStatus.Dose(date: $0.timestamp, units: $0.amount ?? 0, isAutomatic: $0.isSMB ?? false) }
+            .map { TrioOnWatchStatus.Dose(
+                date: $0.timestamp,
+                units: $0.amount ?? 0,
+                isAutomatic: $0.isSMB ?? false,
+                isExternal: $0.isExternal ?? false
+            ) }
         let watch = records.snapshot.pumpEvents.values
             .map(\.record.dose)
             .filter { $0.type == .bolus && $0.startDate > since }
@@ -160,7 +165,8 @@ extension WatchLoanHost {
                     date: $0.startDate,
                     units: Decimal($0.deliveredUnits ?? $0.programmedUnits),
                     isAutomatic: $0.automatic ?? true,
-                    isUnconfirmed: $0.isMutable
+                    isUnconfirmed: $0.isMutable,
+                    isExternal: $0.manuallyEntered
                 )
             }
         return (phone + watch).sorted { $0.date > $1.date }

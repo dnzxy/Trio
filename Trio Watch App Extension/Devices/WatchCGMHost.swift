@@ -64,7 +64,7 @@ import WatchKit
         guard swap == nil, !isLent else { return }
         guard state.watchReadsSensor, let data = state.sensorConfiguration,
               let raw = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let configuration = SharedDeviceConfiguration(rawValue: raw)
+              let configuration = SharedPluginConfiguration(rawValue: raw)
         else {
             if cgmManager != nil {
                 WatchLogger.shared.info(.data, "The phone stopped sharing its CGM; letting go of the sensor")
@@ -98,7 +98,7 @@ import WatchKit
     /// Lets go of the sensor for Trio on Watch, which reads it while the watch holds the pump. A manager for the
     /// grant's sensor is lent itself, with its connection: a second manager's central beside it never powers on.
     /// Otherwise this watch's key for the sensor, so the loan needs no new pairing.
-    func lendSensor(for configuration: SharedDeviceConfiguration) async
+    func lendSensor(for configuration: SharedPluginConfiguration) async
         -> (manager: (any WatchReadableCGM)?, localState: [String: Any]?)
     {
         while let swap { await swap.value }
@@ -139,7 +139,7 @@ import WatchKit
         UserDefaults.standard.set(localState, forKey: Self.localStateKey)
     }
 
-    private func build(from configuration: SharedDeviceConfiguration) {
+    private func build(from configuration: SharedPluginConfiguration) {
         let localState = UserDefaults.standard.dictionary(forKey: Self.localStateKey)
         guard let manager = watchCGMManager(adopting: configuration, localState: localState) else {
             WatchLogger.shared.warning(.data, "The phone's CGM (\(configuration.managerIdentifier)) can't be read from the watch")
@@ -158,7 +158,6 @@ import WatchKit
     }
 
     private func install(_ manager: any WatchReadableCGM) {
-        manager.delegateQueue = .main
         manager.cgmManagerDelegate = self
         cgmManager = manager
         manager.addStatusObserver(self, queue: .main)
@@ -250,26 +249,24 @@ import WatchKit
 extension WatchCGMHost: CGMManagerDelegate {
     nonisolated func startDateToFilterNewData(for _: CGMManager) -> Date? { nil }
 
-    nonisolated func cgmManager(_: CGMManager, hasNew readingResult: CGMReadingResult) {
-        MainActor.assumeIsolated {
-            switch readingResult {
-            case let .newData(samples):
-                let readings = Self.readings(from: samples)
-                guard !readings.isEmpty else { return }
-                WatchLogger.shared.info(.data, "Direct reading: \(readings.count) sample(s)")
-                updateStatus()
-                WatchState.shared.applyOwnReadings(readings)
-                WatchAlarms.shared.check(own: readings)
-                scheduleAcquisitionBackstop()
-            case .unreliableData:
-                noteSensorProblem(true)
-            case let .error(error):
-                WatchLogger.shared.warning(.data, "CGM reading failed", error: error)
-                // a reading the sensor withholds arrives as an error
-                updateStatus()
-            case .noData:
-                break
-            }
+    func cgmManager(_: CGMManager, hasNew readingResult: CGMReadingResult) async {
+        switch readingResult {
+        case let .newData(samples):
+            let readings = Self.readings(from: samples)
+            guard !readings.isEmpty else { return }
+            WatchLogger.shared.info(.data, "Direct reading: \(readings.count) sample(s)")
+            updateStatus()
+            WatchState.shared.applyOwnReadings(readings)
+            WatchAlarms.shared.check(own: readings)
+            scheduleAcquisitionBackstop()
+        case .unreliableData:
+            noteSensorProblem(true)
+        case let .error(error):
+            WatchLogger.shared.warning(.data, "CGM reading failed", error: error)
+            // a reading the sensor withholds arrives as an error
+            updateStatus()
+        case .noData:
+            break
         }
     }
 
@@ -278,20 +275,19 @@ extension WatchCGMHost: CGMManagerDelegate {
     /// The phone owns the sensor; a manager passed its configuration lets go when the phone stops sharing.
     nonisolated func cgmManagerWantsDeletion(_: CGMManager) async {}
 
-    nonisolated func cgmManagerDidUpdateState(_ manager: CGMManager) {
-        MainActor.assumeIsolated {
-            guard let cgmManager, manager === cgmManager else { return }
-            save(cgmManager)
-            updateStatus()
-        }
+    func cgmManagerDidUpdateState(_ manager: CGMManager) async {
+        guard let cgmManager, manager === cgmManager else { return }
+        save(cgmManager)
+        updateStatus()
     }
 
     nonisolated func credentialStoragePrefix(for _: CGMManager) -> String {
         "org.nightscout.Trio.WatchCGMHost"
     }
 
+    /// Called from any thread.
     nonisolated func cgmManager(_ manager: CGMManager, didUpdate _: CGMManagerStatus) {
-        MainActor.assumeIsolated {
+        Task { @MainActor in
             guard let cgmManager, manager === cgmManager else { return }
             updateStatus()
         }
@@ -307,7 +303,6 @@ extension WatchCGMHost: CGMManagerDelegate {
         WatchLogger.shared.debug(.data, "CGM \(type): \(message)")
         completion?(nil)
         guard type == .connection else { return }
-        // in order with the manager's other news, which comes on main
         DispatchQueue.main.async {
             MainActor.assumeIsolated { self.noteLink(afterLog: message) }
         }

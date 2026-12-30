@@ -40,6 +40,7 @@ struct TrioOnWatchStatus: Equatable {
         var units: Decimal
         var isAutomatic: Bool
         var isUnconfirmed = false
+        var isExternal = false
     }
 
     var phase: Phase = .phone

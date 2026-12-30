@@ -22,6 +22,13 @@ enum WatchLoopPolicy {
     static let recordsRetention: TimeInterval = 48 * 60 * 60
     /// Without a confirmed cycle this long, and two cycles in a row without the pod, the user is told.
     static let podLinkNoticeDelay: TimeInterval = 5 * 60
+    /// How long after its estimated end the pump is asked about a bolus it still seems to be giving. Never earlier: what
+    /// a patch answers during a bolus is unknown, and the kit would take the bolus before it for the running one.
+    static let bolusEndMargin: TimeInterval = 30
+    /// Pump links watchOS cut right after connecting, in the background and with none getting through between them.
+    static let linkCutCount = 3
+    static let linkCutWindow: TimeInterval = 30 * 60
+    static let linkCutNoticeRepeat: TimeInterval = 2 * 60 * 60
 
     /// Background Bluetooth alerts need a Series 6 or later or an SE (2nd generation): `Watch6,x` and up.
     /// Older models (Series 4/5, SE 1st generation: `Watch5,x`) would accept a loan and never wake.

@@ -38,6 +38,7 @@ import WatchKit
             created.onCycleFinished = {
                 WatchState.shared.refreshComplication()
                 WatchBackgroundTasks.shared.cycleFinished()
+                WatchBackgroundRefresh.schedule()
             }
             host = created
             WatchLogger.shared.info(
@@ -261,10 +262,14 @@ final class UserNotificationLoanNotifier: WatchLoanNotifier {
                 task.setTaskCompletedWithSnapshot(false)
                 continue
             }
-            if task is WKWatchConnectivityRefreshBackgroundTask {
+            if task is WKApplicationRefreshBackgroundTask {
+                host.env.cgm?.recheckAcquisition()
+                WatchBackgroundRefresh.schedule()
+            }
+            // a refresh also brings the phone's readings still queued: the watch's sensor missed one
+            if task is WKWatchConnectivityRefreshBackgroundTask || task is WKApplicationRefreshBackgroundTask {
                 // its budget is short: done once the session has delivered, or at the limit
-                var limit = Self.connectivityLimit
-                if case .holding = host.state { limit = Self.connectivityLimitInControl }
+                let limit = if case .holding = host.state { Self.connectivityLimitInControl } else { Self.connectivityLimit }
                 held.append((task, Date()))
                 task.expirationHandler = { [weak self, weak task] in
                     DispatchQueue.main.async {
@@ -272,13 +277,14 @@ final class UserNotificationLoanNotifier: WatchLoanNotifier {
                         self?.complete(task, reason: "expired")
                     }
                 }
-                completeWhenDelivered(task, deadline: Date().addingTimeInterval(limit))
+                Task {
+                    // one that came before the app was suspended waits here
+                    if task is WKApplicationRefreshBackgroundTask { await host.usePhoneReadings() }
+                    completeWhenDelivered(task, deadline: Date().addingTimeInterval(limit))
+                }
                 continue
             }
             guard task is WKBluetoothAlertRefreshBackgroundTask else {
-                if task is WKApplicationRefreshBackgroundTask {
-                    host.env.cgm?.recheckAcquisition()
-                }
                 task.setTaskCompletedWithSnapshot(false)
                 continue
             }
@@ -317,7 +323,8 @@ final class UserNotificationLoanNotifier: WatchLoanNotifier {
         if let index = held.firstIndex(where: { $0.task === task }) {
             let seconds = Date().timeIntervalSince(held[index].since)
             held.remove(at: index)
-            let kind = task is WKBluetoothAlertRefreshBackgroundTask ? "Bluetooth" : "Phone message"
+            let kind = task is WKBluetoothAlertRefreshBackgroundTask ? "Bluetooth"
+                : task is WKApplicationRefreshBackgroundTask ? "Backup" : "Phone message"
             let line = "\(kind) wake completed (\(reason)) after \(String(format: "%.1f", seconds)) s"
             // only a hold the system cut short is a warning
             if reason == "expired", seconds >= 1 {

@@ -16,6 +16,8 @@ struct BolusConfirmationView: View {
         endPoint: .bottom
     )
 
+    private var tint: Color { state.isExternalInsulin ? .purple : .insulin }
+
     var body: some View {
         let units = LoanTreatments.units(bolusAmount, increment: state.bolusIncrement)
 
@@ -34,12 +36,27 @@ struct BolusConfirmationView: View {
                 }
 
                 HStack {
-                    Text("Bolus")
+                    if state.isExternalInsulin {
+                        Text(String(localized: "External", comment: "Watch: insulin the pump didn't give"))
+                    } else {
+                        Text("Bolus")
+                    }
                     Spacer()
                     Text(LoanTreatments.text(units, unit: String(localized: "U", comment: "Insulin unit")))
                         .bold()
-                        .foregroundStyle(Color.insulin)
+                        .foregroundStyle(tint)
                 }.padding(.horizontal)
+
+                if state.isExternalInsulin {
+                    Text(String(
+                        localized: "Only logged. Your pump gives nothing.",
+                        comment: "Watch confirm screen for external insulin"
+                    ))
+                        .font(.footnote)
+                        .foregroundStyle(tint)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             ProgressView(value: confirmationProgress, total: 1.0)
@@ -87,7 +104,14 @@ struct BolusConfirmationView: View {
                     if let host = LoanTreatments.host, let limits = host.bolusLimits, state.isEntryFresh() {
                         let units = LoanTreatments.units(bolusAmount, increment: limits.increment)
                         let carbs = Decimal(state.carbsAmount)
+                        let isExternal = state.isExternalInsulin
                         state.clearEntry()
+                        if isExternal {
+                            let id = UUID()
+                            Task { await host.addExternalInsulin(units, carbs: carbs, id: id) }
+                            navigationPath.append(LoanExternalInsulin(id: id))
+                            return
+                        }
                         host.bolus = .idle
                         Task { await host.requestBolus(units: units, carbs: carbs) }
                         navigationPath.append(LoanBolusRequest(units: units, withCarbs: carbs > 0, requestedAt: Date()))
@@ -112,7 +136,7 @@ struct BolusConfirmationView: View {
                     )
                 )
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(Color.insulin, Color.primary)
+                .foregroundStyle(tint, Color.primary)
                 .symbolEffect(
                     .variableColor.reversing,
                     options: .speed(100).repeating

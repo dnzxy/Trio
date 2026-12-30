@@ -67,7 +67,7 @@ struct WatchLoanSnapshot: Codable {
     var glucoseAlarms: [GlucoseAlert]
     var glucoseAlarmConfiguration: GlucoseAlertConfiguration
 
-    /// `SharedDeviceConfiguration.rawValue` as a binary property list, exported after the release.
+    /// `SharedPluginConfiguration.rawValue` as a binary property list, exported after the release.
     var pumpExport: Data
     var cgmExport: Data
     var deliveryPulseUnits: Double
@@ -193,7 +193,7 @@ extension WatchLoanSnapshot {
         return nil
     }
 
-    /// A `SharedDeviceConfiguration.rawValue` from its property list, if it has the keys every export carries.
+    /// A `SharedPluginConfiguration.rawValue` from its property list, if it has the keys every export carries.
     static func configuration(from data: Data) -> [String: Any]? {
         guard let raw = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               raw["managerIdentifier"] is String, raw["asOf"] is Date, raw["state"] is [String: Any]

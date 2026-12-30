@@ -29,6 +29,8 @@ struct TrioOnWatchHistoryEntry: Identifiable, Equatable {
     var fat: Decimal?
     var protein: Decimal?
     var delivery: Delivery = .delivered
+    /// Not given by the pump.
+    var isExternal = false
     /// From the iPhone's history at Start.
     var fromPhone = false
 
@@ -51,7 +53,14 @@ struct TrioOnWatchHistoryEntry: Identifiable, Equatable {
             case .bolus,
                  .smb:
                 let kind: Kind = event.type == .smb || event.isSMB == true ? .smb : .bolus
-                return .init(id: event.id, kind: kind, date: event.timestamp, amount: event.amount, fromPhone: true)
+                return .init(
+                    id: event.id,
+                    kind: kind,
+                    date: event.timestamp,
+                    amount: event.amount,
+                    isExternal: event.isExternal ?? false,
+                    fromPhone: true
+                )
             case .tempBasal:
                 // a zero duration only cancels the running temp
                 guard let minutes = durations[event.timestamp], minutes > 0 else { return nil }
@@ -84,7 +93,8 @@ struct TrioOnWatchHistoryEntry: Identifiable, Equatable {
                     kind: dose.automatic ?? true ? .smb : .bolus,
                     date: dose.startDate,
                     amount: Decimal(units),
-                    delivery: delivery
+                    delivery: delivery,
+                    isExternal: dose.manuallyEntered
                 )
             case .tempBasal:
                 guard dose.endDate > dose.startDate else { return nil }
@@ -132,6 +142,7 @@ struct TrioOnWatchHistoryEntry: Identifiable, Equatable {
 
     var title: String {
         switch kind {
+        case .bolus where isExternal: return String(localized: "External", comment: "Watch: insulin the pump didn't give")
         case .bolus: return String(localized: "Bolus", comment: "Watch history: manual bolus")
         case .smb: return String(localized: "SMB", comment: "Watch history: automatic bolus")
         case .carbs: return String(localized: "Carbs", comment: "Watch history: carb entry")

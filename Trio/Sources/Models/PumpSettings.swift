@@ -13,3 +13,8 @@ extension PumpSettings {
         case maxBasal
     }
 }
+
+extension PumpSettings {
+    /// External insulin counts up to this many times the max bolus.
+    static let maxExternalFactor: Decimal = 3
+}

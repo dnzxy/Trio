@@ -66,7 +66,6 @@ final class SpyPumpManager: PumpManagerUI {
     static let onboardingSupportedBolusVolumes: [Double] = (1 ... 300).map { Double($0) / 10 }
     static let onboardingSupportedMaximumBolusVolumes: [Double] = onboardingSupportedBolusVolumes
 
-    var delegateQueue: DispatchQueue!
     var supportedBasalRates: [Double] { Self.onboardingSupportedBasalRates }
     var supportedBolusVolumes: [Double] { Self.onboardingSupportedBolusVolumes }
     var supportedMaximumBolusVolumes: [Double] { Self.onboardingSupportedMaximumBolusVolumes }
@@ -91,7 +90,7 @@ final class SpyPumpManager: PumpManagerUI {
     func estimatedDuration(toBolus units: Double) -> TimeInterval { units * 40 }
 
     func enactBolus(
-        decisionId _: UUID?,
+        doseId _: UUID,
         units _: Double,
         activationType _: BolusActivationType,
         completion: @escaping (PumpManagerError?) -> Void
@@ -106,7 +105,7 @@ final class SpyPumpManager: PumpManagerUI {
     }
 
     func enactTempBasal(
-        decisionId _: UUID?,
+        doseId _: UUID,
         unitsPerHour _: Double,
         for _: TimeInterval,
         completion: @escaping (PumpManagerError?) -> Void

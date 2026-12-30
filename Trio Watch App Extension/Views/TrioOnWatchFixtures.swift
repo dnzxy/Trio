@@ -16,6 +16,12 @@
             case historyDetail(Int)
             case carbsSaved
             case adjustment
+            case externalInsulin(ExternalStep)
+        }
+
+        enum ExternalStep {
+            case amount
+            case confirm
         }
 
         var screen: Screen
@@ -108,6 +114,8 @@
                 holding.iob = 12.34
                 holding.cob = 123
                 return .init(screen: .main, status: holding)
+            case "external-amount": return .init(screen: .externalInsulin(.amount), status: holding)
+            case "external-confirm": return .init(screen: .externalInsulin(.confirm), status: holding)
             case "chart-in-control",
                  "chart-scrub":
                 holding.chartReadings = (0 ..< 36).map { index in

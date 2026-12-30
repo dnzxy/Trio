@@ -32,7 +32,7 @@ extension Treatments {
         var units: GlucoseUnits = .mgdL
         var threshold: Decimal = 0
         var maxBolus: Decimal = 0
-        var maxExternal: Decimal { maxBolus * 3 }
+        var maxExternal: Decimal { maxBolus * PumpSettings.maxExternalFactor }
         var maxIOB: Decimal = 0
         var maxCOB: Decimal = 0
         var errorString: Decimal = 0
@@ -575,12 +575,18 @@ extension Treatments {
         /// The watch checks the bolus again and gives it with the carbs in one step, so no SMB runs in between.
         /// Home shows how far it got, so this screen closes as soon as it is sent.
         @MainActor private func sendToWatch(reminderArmed: Bool, leadTime: TimeInterval) async {
-            let units = min(amount, maxBolus)
+            let isExternal = externalInsulin && amount > 0
+            // blocked in the view too: an external dose is never reduced or sent as a pump bolus
+            guard !isExternal || amount <= maxExternal else {
+                warning(.bolus, "External insulin not sent to the watch: over the limit")
+                return hideModal()
+            }
+            let units = isExternal ? amount : min(amount, maxBolus)
             let grams = min(carbs, maxCarbs)
             guard units > 0 || grams > 0, let requests = resolver?.resolve(WatchRequestCenter.self) else { return hideModal() }
-            let treatment: WatchLoanTreatment = units > 0
-                ? .bolus(units: units, carbs: grams)
-                : .carbs(grams: grams, at: date)
+            let treatment: WatchLoanTreatment = isExternal
+                ? .externalInsulin(units: units, carbs: grams, at: date)
+                : units > 0 ? .bolus(units: units, carbs: grams) : .carbs(grams: grams, at: date)
             guard requests.canSend(treatment) else {
                 addButtonPressed = false
                 showDeterminationFailureAlert = true

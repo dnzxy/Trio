@@ -1,6 +1,7 @@
 import Foundation
 import G6SensorKit
 import LoopKit
+import MedtrumKit
 import Testing
 @testable import Trio
 
@@ -65,6 +66,16 @@ final class FakeNotifier: WatchLoanNotifier {
     }
 }
 
+@MainActor final class FakeCGM: LoanCGMSource {
+    let needsPairing = false
+    let isActive = true
+    private(set) var rechecks = 0
+    func adopt(export _: Data) async {}
+    func restore() {}
+    func recheckAcquisition() { rechecks += 1 }
+    func retire() async {}
+}
+
 final class FakeActivity: LoanBackgroundActivity {
     var isExpired = false
     private(set) var ended = false
@@ -100,6 +111,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
     var overridePresets: [WatchLoanSnapshot.OverridePreset] = []
     /// The grant's glucose smoothing, with the phone's raw window and the UKF's learned state.
     var smootherState: UnscentedKalmanFilter.PersistedState?
+    let cgm = FakeCGM()
     private(set) var adopted = 0
     private(set) var restored = 0
     private(set) var doubles: [LoanPumpDouble] = []
@@ -135,7 +147,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
             transport: transport,
             notifier: notifier,
             pumpFactory: factory,
-            cgm: nil,
+            cgm: cgm,
             now: { [weak self] in self?.clock ?? Date() },
             isForeground: { [weak self] in self?.foreground ?? false },
             batteryLevel: { [weak self] in self?.battery },
@@ -242,7 +254,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         dosingMode: DosingMode = .closed
     ) throws -> WatchLoanSnapshot {
         let export = try PropertyListSerialization.data(
-            fromPropertyList: SharedDeviceConfiguration(managerIdentifier: "Double", asOf: now, state: ["pod": 1]).rawValue,
+            fromPropertyList: SharedPluginConfiguration(managerIdentifier: "Double", asOf: now, state: ["pod": 1]).rawValue,
             format: .binary,
             options: 0
         )
@@ -371,6 +383,28 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
 }
 
 @Suite("Watch loan host", .serialized) @MainActor struct WatchLoanHostTests {
+    @Test("The kits' state is saved off the main thread, also when they report from it") func kitStateSavedOffMain() async throws {
+        let fixture = LoanFixture()
+        let files = fixture.files
+        let delegate: PumpManagerDelegate = WatchLoanPumpDelegate(
+            files: files,
+            records: WatchLoanRecordStore(files: files),
+            now: Date.init
+        )
+        let medtrum = try #require(MedtrumPumpManager(rawState: [:]))
+        medtrum.pumpManagerDelegate = delegate
+        medtrum.stopSupersedingAnotherController()
+        for _ in 0 ..< 50 where !FileManager.default.fileExists(atPath: files.url(.pumpState).path) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(FileManager.default.fileExists(atPath: files.url(.pumpState).path))
+
+        let sensor = G6CGMManager(state: G6CGMManagerState(transmitterID: "8TEST1", isOnboarded: true))
+        let cgm: CGMManagerDelegate = WatchLoanCGM(files: files)
+        await cgm.cgmManagerDidUpdateState(sensor)
+        #expect(FileManager.default.fileExists(atPath: files.url(.cgmState).path))
+    }
+
     @Test("Every alert of a loan shows and sounds while Trio is open on the watch") func alertsInForeground() async throws {
         let notifier = FakeNotifier()
         let alerts = WatchLoanAlerts(notifier: notifier)
@@ -387,6 +421,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         _ = alerts.postBattery(level: 0.05, previousNotice: 0)
         alerts.postPodUnreachable(phoneReachable: false)
         alerts.postNotSaved()
+        alerts.postRestartWatch()
         alerts.postBookedIntent()
         #expect(notifier.posted.count > 15)
         for id in notifier.posted {
@@ -519,7 +554,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
             let date = now.addingTimeInterval(Double(-index) * 600)
             let dose = DoseEntry(
                 type: .bolus, startDate: date, endDate: date, value: 0.35, unit: .units,
-                decisionId: UUID(), deliveredUnits: 0.35, automatic: true
+                doseId: UUID(), deliveredUnits: 0.35, automatic: true
             )
             return NewPumpEvent(date: date, dose: dose, raw: Data("event \(index)".utf8), title: "Bolus")
         }, replacePendingEvents: false, at: now)
@@ -1077,7 +1112,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
             endDate: intent.createdAt.addingTimeInterval(42),
             value: 1,
             unit: .units,
-            decisionId: nil,
+            doseId: nil,
             deliveredUnits: 1,
             automatic: false
         )
@@ -1385,14 +1420,20 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         while pump.bolusState == .noBolus {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        // still running at the reading 5 minutes on
+        pump.bolusState = missedBolus(endedAgo: -60, at: world.clock.addingTimeInterval(5 * 60))
         let commands = pump.commands
         await world.reading(160)
         #expect(pump.commands == commands, "nothing sent while the bolus runs")
         #expect(world.host.cycleInfo.lastResult == TrioOnWatchStatus.CycleResult.bolusRunning)
         #expect(world.host.cycleInfo.summary.cycles == cycles, "a skip isn't a failed cycle")
         #expect(world.host.uiStatus().lastCycleAt == world.host.uiStatus().lastLoopAt, "no couldn't-reach line")
+        let loopBefore = world.host.cycleInfo.lastConfirmedCycleAt
 
         await bolus.value
+        let started = try #require(world.transport.batches.lastIndex { $0.bolus != nil })
+        let end = try #require(world.transport.batches.dropFirst(started + 1).first)
+        #expect(end.lastLoopAt == loopBefore, "the phone hears the end before the loop that waited for it")
         #expect(world.host.bolus == .done)
         #expect(world.host.cycleInfo.summary.cycles == cycles + 1, "looped after the bolus")
         #expect(world.host.cycleInfo.lastResult != TrioOnWatchStatus.CycleResult.bolusRunning)
@@ -1413,6 +1454,8 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         let running = try #require(world.host.bolusDelivery)
         #expect(running.units == 1)
         #expect(world.transport.batches.last?.bolus == running, "the phone hears of it at the start")
+        try await Task.sleep(nanoseconds: 5_500_000_000)
+        #expect(world.transport.batches.filter { $0.bolus != nil }.count == 1, "then counts on by itself")
 
         await world.host.receive(try world.phoneRequest(.cancelBolus(startedAt: running.startedAt.addingTimeInterval(-60))))
         #expect(pump.bolusState != .noBolus, "a cancel for another bolus stops nothing")
@@ -1451,13 +1494,118 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         let pump = try #require(world.pump)
         pump.bolusState = .inProgress(DoseEntry(
             type: .bolus, startDate: world.clock, endDate: world.clock, value: 0.3, unit: .units,
-            decisionId: nil, deliveredUnits: 0.3, automatic: true
+            doseId: nil, deliveredUnits: 0.3, automatic: true
         ))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pump.bolusState = .noBolus }
         await world.host.receive(try world.phoneRequest(.bolus(units: 0.5, carbs: 0)))
         #expect(pump.commands.filter { $0 == "bolus 0.5 U" } == ["bolus 0.5 U"])
         #expect(world.phoneResults == [.done])
         #expect(world.violations.isEmpty)
+    }
+
+    /// As the kit shows a bolus whose end it missed: the link was cut while it ran.
+    private func missedBolus(endedAgo: TimeInterval, at now: Date) -> PumpManagerStatus.BolusState {
+        .inProgress(DoseEntry(
+            type: .bolus, startDate: now.addingTimeInterval(-endedAgo - 80), endDate: now.addingTimeInterval(-endedAgo),
+            value: 2, unit: .units, doseId: nil, deliveredUnits: nil, automatic: false, isMutable: true
+        ))
+    }
+
+    @Test("A bolus behind one whose end was missed asks the pump, then goes through once") func bolusAsksPump() async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 120)
+        await world.reading(120)
+        let pump = try #require(world.pump)
+        world.clock = world.clock.addingTimeInterval(60)
+        pump.bolusState = missedBolus(endedAgo: 60, at: world.clock)
+        pump.statusEndsBolus = true
+        await world.host.receive(try world.phoneRequest(.bolus(units: 0.5, carbs: 0)))
+        #expect(pump.commands.filter { $0 == "bolus 0.5 U" }.count == 1)
+        #expect(world.phoneResults == [.done])
+        #expect(world.violations.isEmpty)
+    }
+
+    @Test("The pump isn't asked about a bolus before it should be over") func runningBolusIsNotRead() async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 120)
+        await world.reading(120)
+        let pump = try #require(world.pump)
+        world.clock = world.clock.addingTimeInterval(60)
+        for endedAgo in [-60, 0, WatchLoopPolicy.bolusEndMargin - 1] {
+            pump.bolusState = missedBolus(endedAgo: endedAgo, at: world.clock)
+            let reads = pump.aheadReads
+            #expect(await world.host.settleFinishedBolus(pump))
+            #expect(pump.aheadReads == reads, "ended \(endedAgo) s ago")
+        }
+    }
+
+    @Test("A cycle after a missed bolus end asks the pump; one it doesn't answer counts as no contact", arguments: [
+        true,
+        false
+    ]) func cycleAsksPump(answers: Bool) async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 160)
+        await world.reading(160)
+        let pump = try #require(world.pump)
+        pump.skipsCurrentRead = true
+        pump.statusIsFresh = answers
+        pump.statusEndsBolus = answers
+        pump.lastSync = world.clock.addingTimeInterval(4 * 60)
+        pump.bolusState = missedBolus(endedAgo: 60, at: world.clock.addingTimeInterval(5 * 60))
+        await world.reading(160)
+        #expect(world.host.cycleInfo.lastResult != TrioOnWatchStatus.CycleResult.bolusRunning)
+        #expect((world.host.cycleInfo.podContactFailures == 0) == answers)
+        #expect(world.violations.isEmpty)
+    }
+
+    @Test("Three background links cut in a row ask for a restart once; one that holds in front changes nothing") func linkCuts(
+    ) async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 120)
+        let id = "trio.loan.restartWatch"
+        // the seconds between the cuts of a real block
+        world.host.notePumpLink(cut: true)
+        world.clock = world.clock.addingTimeInterval(304)
+        world.foreground = true
+        world.host.notePumpLink(cut: false)
+        world.foreground = false
+        world.clock = world.clock.addingTimeInterval(597)
+        world.host.notePumpLink(cut: true)
+        #expect(!world.notifier.posted.contains(id))
+        world.clock = world.clock.addingTimeInterval(4)
+        world.host.notePumpLink(cut: true)
+        world.host.notePumpLink(cut: true)
+        #expect(world.notifier.posted.filter { $0 == id }.count == 1)
+        guard case .holding = world.host.state else {
+            Issue.record("the pump went back by itself")
+            return
+        }
+    }
+
+    @Test("A background link that holds starts the count over") func linkHolds() async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 120)
+        for cut in [true, true, false, true, true] { world.host.notePumpLink(cut: cut) }
+        #expect(!world.notifier.posted.contains("trio.loan.restartWatch"))
+    }
+
+    @Test("MedtrumKit's log lines tell a cut link from one that holds") func linkLines() async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 120)
+        let pump = try #require(world.pump)
+        let delegate = try #require(pump.pumpManagerDelegate)
+        func log(_ line: String) async throws {
+            delegate.deviceManager(pump, logEventForDeviceIdentifier: nil, type: .delegate, message: line, completion: nil)
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        try await log(
+            "[INFO] BluetoothManager.swift - centralManager(_:didDisconnectPeripheral:error:)#844: Disconnected during the connect sequence"
+        )
+        #expect(world.host.linkCuts.count == 1)
+        try await log("[INFO] BluetoothManager.swift - centralManager(_:didConnect:)#704: Connected to pump: MT!")
+        #expect(world.host.linkCuts.count == 1, "connected, but not usable yet")
+        try await log("[INFO] PeripheralManager.swift - subscribe()#235: Connected to pump!")
+        #expect(world.host.linkCuts.isEmpty)
     }
 
     @Test("A request from iPhone that is too late or for another loan does nothing and says so") func phoneRequestRefused(
@@ -1474,6 +1622,71 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         #expect(world.phoneResults.count == 2)
         #expect(world.phoneResults.allSatisfy { if case .refused = $0 { true } else { false } })
         #expect(world.violations.isEmpty)
+    }
+
+    @Test("External insulin from iPhone is counted and never reaches the pump") func phoneExternalInsulin(
+    ) async throws {
+        let world = LoanFixture()
+        try await world.startLoan(glucose: 160)
+        await world.reading(160)
+        let iobBefore = try #require(world.host.lastOutputs?.iob.first?.iob)
+        let given = world.clock.addingTimeInterval(-60)
+        let request = try world.phoneRequest(
+            .externalInsulin(units: Decimal(string: "2.37")!, carbs: 20, at: given)
+        )
+        await world.host.receive(request)
+        await world.host.receive(request)
+
+        #expect(world.phoneResults.allSatisfy { $0 == .done })
+        #expect(world.pump?.commands.contains { $0.hasPrefix("bolus") } == false)
+        let history = world.host.records.loopRecords(bolusIncrement: 0.05).pumpHistory.filter { $0.isExternal == true }
+        #expect(history.count == 1 && history.first?.amount == Decimal(string: "2.37"))
+        #expect(world.host.records.snapshot.carbs.map(\.carbs) == [20])
+        let iobAfter = try #require(world.host.lastOutputs?.iob.first?.iob)
+        #expect(iobAfter - iobBefore > 2, "the cycle after it counts it")
+
+        let sent = world.transport.batches.flatMap(\.pumpEvents).filter(\.dose.manuallyEntered)
+        #expect(sent.first?.dose.isMutable == false)
+        #expect(world.violations.isEmpty)
+    }
+
+    @Test("External insulin over the limit or for another loan is not saved") func externalInsulinRefused(
+    ) async throws {
+        let world = LoanFixture()
+        try await world.startLoan()
+        await world.host.receive(try world.phoneRequest(
+            .externalInsulin(units: 31, carbs: 20, at: world.clock)
+        ))
+        await world.host.receive(try world.phoneRequest(
+            .externalInsulin(units: 1, carbs: 0, at: world.clock), epoch: 2
+        ))
+        #expect(world.phoneResults.count == 2)
+        #expect(world.phoneResults.allSatisfy { if case .refused = $0 { true } else { false } })
+        #expect(!world.host.records.snapshot.pumpEvents.values.contains { $0.record.dose.manuallyEntered })
+        #expect(world.host.records.snapshot.carbs.isEmpty)
+    }
+
+    @Test("An external dose of the same size never confirms a pump bolus") func externalIsNotThePumps() async throws {
+        let files = LoanFixture().files
+        let store = WatchLoanRecordStore(files: files)
+        let now = Date()
+        let intent = WatchDoseIntent(
+            id: UUID(),
+            kind: .bolus(units: 2, automatic: false),
+            createdAt: now,
+            epoch: 1,
+            addsInsulin: true
+        )
+        try await WatchLoanFiles.io {
+            try store.reset(epoch: 1, pulseUnits: 0.05)
+            try store.storeExternalInsulin(units: 2, at: now, id: UUID(), carbs: nil, now: now)
+        }
+        #expect(!store.kitRecorded(intent))
+        try await WatchLoanFiles.io {
+            try store.book(intent)
+            try store.storeExternalInsulin(units: 2, at: now, id: UUID(), carbs: nil, now: now)
+        }
+        #expect(store.snapshot.pumpEvents.count == 3, "the booking stays next to both")
     }
 
     @Test("The watch's bolus checks refuse a bolus from iPhone and never leave it waiting for the crown") func phoneBolusChecks(
@@ -1800,6 +2013,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         await world.host.usePhoneReadings()
         #expect(world.host.cycleInfo.phoneReadings == nil)
         #expect(world.host.pendingPhoneReadings.isEmpty)
+        #expect(world.cgm.rechecks == 0)
 
         // the watch misses the next one: after the wait the phone's is stored, counted and looped on
         world.clock = world.clock.addingTimeInterval(4 * 60)
@@ -1808,6 +2022,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
         world.clock = world.clock.addingTimeInterval(15)
         await world.host.usePhoneReadings()
         #expect(world.host.cycleInfo.phoneReadings == 1)
+        #expect(world.cgm.rechecks == 1, "a missed reading asks for the sensor anew")
         #expect(world.host.cycleInfo.summary.cycles == cycles + 2)
 
         // the watch's own copy coming in after that is dropped: no second loop
@@ -1908,7 +2123,7 @@ func onMain<T>(_ read: @MainActor() -> T) -> T {
     }
 
     @Test("A grant for a kit the watch doesn't have is refused") func unknownKit() {
-        let export = SharedDeviceConfiguration(managerIdentifier: "Unknown", asOf: Date(), state: [:])
+        let export = SharedPluginConfiguration(managerIdentifier: "Unknown", asOf: Date(), state: [:])
         #expect(LoanPumpFactory.kits.adopt(export, nil) == nil)
     }
 }

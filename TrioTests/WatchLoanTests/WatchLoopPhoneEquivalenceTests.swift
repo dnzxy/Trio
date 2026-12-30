@@ -61,41 +61,41 @@ import Testing
             Self.event("suspend", DoseEntry(suspendDate: ago(300))),
             Self.event("resume", DoseEntry(resumeDate: ago(290))),
             Self.event("external", DoseEntry(
-                type: .bolus, startDate: ago(250), endDate: ago(250), value: 2, unit: .units, decisionId: nil,
+                type: .bolus, startDate: ago(250), endDate: ago(250), value: 2, unit: .units, doseId: nil,
                 deliveredUnits: 2, manuallyEntered: true
             )),
             Self.event("temp-shortened", DoseEntry(
                 type: .tempBasal, startDate: shortenedTempStart, endDate: shortenedTempStart.addingTimeInterval(30 * 60),
-                value: 1.5, unit: .unitsPerHour, decisionId: nil, automatic: true, isMutable: true
+                value: 1.5, unit: .unitsPerHour, doseId: nil, automatic: true, isMutable: true
             )),
             Self.event("bolus-cut", DoseEntry(
                 type: .bolus, startDate: cutBolusStart, endDate: cutBolusStart.addingTimeInterval(80), value: 2,
-                unit: .units, decisionId: nil, automatic: false, isMutable: true
+                unit: .units, doseId: nil, automatic: false, isMutable: true
             )),
             Self.event("temp-dropped", DoseEntry(
-                type: .tempBasal, startDate: ago(40), endDate: ago(10), value: 2, unit: .unitsPerHour, decisionId: nil,
+                type: .tempBasal, startDate: ago(40), endDate: ago(10), value: 2, unit: .unitsPerHour, doseId: nil,
                 automatic: true, isMutable: true
             ))
         ]
         let second: [NewPumpEvent] = [
             Self.event("temp-shortened", DoseEntry(
                 type: .tempBasal, startDate: shortenedTempStart, endDate: shortenedTempStart.addingTimeInterval(12 * 60),
-                value: 1.5, unit: .unitsPerHour, decisionId: nil, deliveredUnits: 0.3, automatic: true, isMutable: false
+                value: 1.5, unit: .unitsPerHour, doseId: nil, deliveredUnits: 0.3, automatic: true, isMutable: false
             )),
             Self.event("temp-zero", DoseEntry(
-                type: .tempBasal, startDate: ago(150), endDate: ago(120), value: 0, unit: .unitsPerHour, decisionId: nil,
+                type: .tempBasal, startDate: ago(150), endDate: ago(120), value: 0, unit: .unitsPerHour, doseId: nil,
                 deliveredUnits: 0, automatic: true
             )),
             Self.event("bolus-cut", DoseEntry(
                 type: .bolus, startDate: cutBolusStart, endDate: cutBolusStart.addingTimeInterval(48), value: 2,
-                unit: .units, decisionId: nil, deliveredUnits: 1.2, automatic: false, isMutable: false
+                unit: .units, doseId: nil, deliveredUnits: 1.2, automatic: false, isMutable: false
             )),
             Self.event("smb", DoseEntry(
-                type: .bolus, startDate: ago(60), endDate: ago(60), value: 0.3, unit: .units, decisionId: nil,
+                type: .bolus, startDate: ago(60), endDate: ago(60), value: 0.3, unit: .units, doseId: nil,
                 deliveredUnits: 0.3, automatic: true
             )),
             Self.event("scheduled", DoseEntry(
-                type: .basal, startDate: ago(30), endDate: ago(30), value: 1, unit: .unitsPerHour, decisionId: nil
+                type: .basal, startDate: ago(30), endDate: ago(30), value: 1, unit: .unitsPerHour, doseId: nil
             ))
         ]
 

@@ -134,16 +134,23 @@ final class LoanPumpDouble: PumpManagerUI, SupersedingDeviceControl, PumpDeliver
         return inReach
     }
 
-    func exportConfiguration() -> SharedDeviceConfiguration {
+    func exportConfiguration() -> SharedPluginConfiguration {
         record("export", isPumpCommand: false)
-        return SharedDeviceConfiguration(managerIdentifier: pluginIdentifier, asOf: clock(), deliveredUnits: odometer, state: [
+        return SharedPluginConfiguration(managerIdentifier: pluginIdentifier, asOf: clock(), state: [
             "version": 1
         ])
     }
 
+    func exportStateReport() -> DeviceStateReport {
+        DeviceStateReport(managerIdentifier: pluginIdentifier, asOf: clock(), state: [:])
+    }
+
+    func syncDeviceState(from _: DeviceStateReport) async {}
+    func delegateCallsFinished() async {}
+
     init() {}
     init?(rawState _: RawStateValue) {}
-    init?(adopting _: SharedDeviceConfiguration, localState _: [String: Any]?) { nil }
+    init?(adopting _: SharedPluginConfiguration, localState _: [String: Any]?) { nil }
 
     // MARK: PumpDeliveryOdometer
 
@@ -180,7 +187,6 @@ final class LoanPumpDouble: PumpManagerUI, SupersedingDeviceControl, PumpDeliver
     static let onboardingSupportedBolusVolumes: [Double] = (1 ... 600).map { Double($0) / 20 }
     static let onboardingSupportedMaximumBolusVolumes: [Double] = onboardingSupportedBolusVolumes
 
-    var delegateQueue: DispatchQueue!
     var supportedBasalRates: [Double] { Self.onboardingSupportedBasalRates }
     var supportedBolusVolumes: [Double] { Self.onboardingSupportedBolusVolumes }
     var supportedMaximumBolusVolumes: [Double] { Self.onboardingSupportedMaximumBolusVolumes }
@@ -205,7 +211,7 @@ final class LoanPumpDouble: PumpManagerUI, SupersedingDeviceControl, PumpDeliver
     func estimatedDuration(toBolus units: Double) -> TimeInterval { units * 40 }
 
     func enactBolus(
-        decisionId _: UUID?,
+        doseId _: UUID,
         units: Double,
         activationType _: BolusActivationType,
         completion: @escaping (PumpManagerError?) -> Void
@@ -220,7 +226,7 @@ final class LoanPumpDouble: PumpManagerUI, SupersedingDeviceControl, PumpDeliver
     }
 
     func enactTempBasal(
-        decisionId _: UUID?,
+        doseId _: UUID,
         unitsPerHour: Double,
         for _: TimeInterval,
         completion: @escaping (PumpManagerError?) -> Void

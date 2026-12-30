@@ -133,6 +133,7 @@ import Testing
             .bolus(units: Decimal(string: "1.15")!, carbs: 0),
             .bolus(units: Decimal(string: "0.05")!, carbs: Decimal(string: "42.5")!),
             .carbs(grams: 30, at: F.now),
+            .externalInsulin(units: Decimal(string: "2.37")!, carbs: 0, at: F.now),
             .startAdjustment(.override, presetID: "preset"),
             .startAdjustment(.tempTarget, presetID: "preset"),
             .cancelOverride,

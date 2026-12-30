@@ -104,7 +104,8 @@ final class DeviceLogStore: @unchecked Sendable {
 
     func entries(in window: DateInterval, managerIdentifier: String? = nil) async -> [StoredDeviceLogEntry] {
         await withCheckedContinuation { continuation in
-            queue.async {
+            // Exports wait on this, so it runs ahead of background logging load
+            queue.async(qos: .userInitiated, flags: .enforceQoS) {
                 // Reading makes LoopKit delete every expired entry one by one, so let the purge finish first
                 guard !self.isPurging else {
                     self.afterPurge.append { self.fetchEntries(in: window, managerIdentifier: managerIdentifier, continuation) }
@@ -135,7 +136,7 @@ final class DeviceLogStore: @unchecked Sendable {
             })
             return
         }
-        Task {
+        Task(priority: .userInitiated) {
             let entries = (try? await deviceLog.fetch(startDate: window.start, endDate: window.end)) ?? []
             guard let managerIdentifier else {
                 continuation.resume(returning: entries)

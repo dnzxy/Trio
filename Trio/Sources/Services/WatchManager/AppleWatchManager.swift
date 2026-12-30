@@ -38,6 +38,8 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
     @Injected() private var apsManager: APSManager!
     @Injected() private var settingsManager: SettingsManager!
     @Injected() private var fileStorage: FileStorage!
+    @Injected() private var pumpHistoryStorage: PumpHistoryStorage!
+    @Injected() private var watchLoanGate: WatchLoanGate!
     @Injected() private var glucoseStorage: GlucoseStorage!
     @Injected() private var determinationStorage: DeterminationStorage!
     @Injected() private var overrideStorage: OverrideStorage!
@@ -299,15 +301,14 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
 
                 // the watch reads the sensor itself while the CGM shares its configuration (G7: Read on Apple Watch),
                 // as LoopKit/Loop#2545's WatchDataManager does
-                let sharingCGM = self.fetchGlucoseManager.cgmManager as? DeviceConfigurationSharing
+                let sharingCGM = self.fetchGlucoseManager.cgmManager as? PluginConfigurationSharing
                 watchState.watchReadsSensor = sharingCGM?.isConfigurationSharingEnabled ?? false
                 if let cgm = sharingCGM, cgm.isConfigurationSharingEnabled {
                     // without the export's time, so an unchanged sensor leaves the watch state unchanged
                     let export = cgm.exportConfiguration()
-                    let configuration = SharedDeviceConfiguration(
+                    let configuration = SharedPluginConfiguration(
                         managerIdentifier: export.managerIdentifier,
                         asOf: .distantPast,
-                        deliveredUnits: nil,
                         state: export.state
                     )
                     watchState.watchSensorConfiguration = try? PropertyListSerialization.data(
@@ -960,6 +961,14 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
                 info(.watch, "Watch requested alert snooze for \(snoozeMinutes) min")
                 await self.notificationsManager.applySnooze(for: TimeInterval(snoozeMinutes * 60))
                 return
+            } else if let units = message[WatchMessageKeys.externalInsulin] as? Double,
+                      let timestamp = message[WatchMessageKeys.date] as? TimeInterval
+            {
+                info(.watch, "Watch requested to log \(units) U of external insulin")
+                self.handleExternalInsulinRequest(
+                    Decimal(algorithmValue: units),
+                    date: Date(timeIntervalSince1970: timestamp)
+                )
             } else if let bolusAmount = message[WatchMessageKeys.bolus] as? Double,
                       message[WatchMessageKeys.carbs] == nil,
                       message[WatchMessageKeys.date] == nil
@@ -1142,6 +1151,38 @@ final class BaseWatchManager: NSObject, WCSessionDelegate, Injectable, WatchMana
             return false
         }
         return true
+    }
+
+    /// Logs insulin the pump didn't give. Never sent to the pump.
+    private func handleExternalInsulinRequest(_ units: Decimal, date: Date) {
+        guard isWatchActionAllowed(\.allowsTreatments, action: "external insulin") else { return }
+        let limit = settingsManager.pumpSettings.maxBolus * PumpSettings.maxExternalFactor
+        guard units > 0, units <= limit, watchLoanGate.phoneMayCommandPump else {
+            warning(.watch, "External insulin from watch not logged: over the limit or the watch has the pump")
+            sendAcknowledgment(
+                toWatch: false,
+                message: String(
+                    localized: "External insulin was not saved. Enter it on your iPhone.",
+                    comment: "Watch: the phone refused an external insulin entry"
+                ),
+                ackCode: .genericFailure
+            )
+            return
+        }
+        Task {
+            await pumpHistoryStorage.storeExternalInsulinEvent(amount: units, timestamp: date)
+            info(.bolus, "External insulin of \(units) U logged from watch")
+            sendAcknowledgment(
+                toWatch: true,
+                message: String(localized: "External insulin logged.", comment: "Watch: external insulin was saved"),
+                ackCode: .genericSuccess
+            )
+            do {
+                try await apsManager.determineBasalSync()
+            } catch {
+                warning(.loop, "Determination after external insulin from watch failed", error: error)
+            }
+        }
     }
 
     /// Processes bolus requests received from the Watch
