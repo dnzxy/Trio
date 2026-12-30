@@ -263,6 +263,8 @@ extension WatchLoanHost {
         switch step {
         case .bolus: return "Bolus started by Apple Watch"
         case .carbs: return "Carbs saved on Apple Watch"
+        // pen or syringe insulin: no remote command sends it, so never reached; listed for the switch
+        case .externalInsulin: return "External insulin logged on Apple Watch"
         case .startAdjustment(.override, _): return "Override started on Apple Watch"
         case .startAdjustment(.tempTarget, _): return "Temp target started on Apple Watch"
         case .cancelOverride: return "Override cancelled on Apple Watch"
