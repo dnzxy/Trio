@@ -7,6 +7,7 @@ class TrioRemoteControl: Injectable {
     static var shared: TrioRemoteControl { TrioApp.resolver.resolve(TrioRemoteControl.self)! }
 
     @Injected() internal var tempTargetsStorage: TempTargetsStorage!
+    @Injected() internal var overrideStorage: OverrideStorage!
     @Injected() internal var carbsStorage: CarbsStorage!
     @Injected() internal var nightscoutManager: NightscoutManager!
     @Injected() internal var adjustmentManager: AdjustmentManager!
@@ -127,6 +128,12 @@ class TrioRemoteControl: Injectable {
             return
         }
 
+        // Trio on Watch may also have it straight from the sender: the watch then leaves that copy, as this phone
+        // handles it or has refused it
+        if !watchLoanGate.phoneMayCommandPump, let coordinator = TrioApp.resolver.resolve(WatchLoanCoordinator.self) {
+            await coordinator.noteRemoteCommandSeen(HandledRemoteCommands.key(of: commandPayload))
+        }
+
         let currentTime = Date().timeIntervalSince1970
         let timeDifference = currentTime - commandPayload.timestamp
 
@@ -141,13 +148,19 @@ class TrioRemoteControl: Injectable {
 
         debug(.remote, "Command authenticated, sent \(Int(timeDifference)) s ago")
 
-        // the watch doesn't receive what this phone stores, so nothing is accepted until the loan ends (G-8)
+        // the watch doesn't receive what this phone stores (G-8): while it holds the pump, a treatment command goes to
+        // the watch through the same relay as this phone's own screens, and the rest waits until the loan ends
         guard watchLoanGate.phoneMayCommandPump else {
-            await logError(
-                "Trio on Watch is running. Remote commands are paused until it ends.",
-                payload: commandPayload,
-                ack: RemoteCommandAck(commandId: commandPayload.commandId, mealId: commandPayload.mealId, result: .rejected)
-            )
+            guard commandPayload.commandType.goesToWatchDuringLoan else {
+                await logError(
+                    "Trio on Watch is running. This remote command waits until it ends.",
+                    payload: commandPayload,
+                    ack: RemoteCommandAck(commandId: commandPayload.commandId, mealId: commandPayload.mealId, result: .rejected)
+                )
+                return
+            }
+            guard commandPayload.commandType.hasOwnReplayGuard || markFirstHandling(of: commandPayload, at: Date()) else { return }
+            await relayToWatch(commandPayload)
             return
         }
 
@@ -229,28 +242,28 @@ struct HandledRemoteCommands: Codable, Equatable {
 
     /// Records `payload` and returns true, or returns false when the same command was already handled.
     mutating func markHandled(_ payload: CommandPayload, at date: Date) -> Bool {
-        if let commandId = payload.commandId {
-            return markHandled("id:" + commandId, at: date)
-        }
-        return markHandled(Self.contentKey(of: payload), at: date, retention: Self.contentRetention)
+        let key = Self.key(of: payload)
+        return markHandled(key, at: date, retention: payload.commandId == nil ? Self.contentRetention : Self.retention)
     }
 
-    /// Send time, command type and every value the command carries.
-    static func contentKey(of payload: CommandPayload) -> String {
-        let values: [String] = [
-            payload.commandType.rawValue,
-            "\(payload.timestamp)",
-            payload.bolusAmount.map { "\($0)" } ?? "-",
-            payload.carbs.map(String.init) ?? "-",
-            payload.fat.map(String.init) ?? "-",
-            payload.protein.map(String.init) ?? "-",
-            payload.target.map(String.init) ?? "-",
-            payload.duration.map(String.init) ?? "-",
-            payload.overrideName ?? "-",
-            payload.scheduledTime.map { "\($0)" } ?? "-",
-            payload.mealId ?? "-"
-        ]
-        return "content:" + values.joined(separator: "|")
+    /// The command ID, or else the send time, type and every value the command carries. Trio on Watch gets the same
+    /// key with the copy this phone passes on and works it out for the copy sent straight to it
+    /// (`WatchLoanRemoteCommand.key`), so it acts on one of them.
+    static func key(of payload: CommandPayload) -> String {
+        WatchLoanRemoteCommand.key(
+            commandId: payload.commandId,
+            commandType: payload.commandType.rawValue,
+            timestamp: payload.timestamp,
+            bolusAmount: payload.bolusAmount,
+            carbs: payload.carbs,
+            fat: payload.fat,
+            protein: payload.protein,
+            target: payload.target,
+            duration: payload.duration,
+            overrideName: payload.overrideName,
+            scheduledTime: payload.scheduledTime,
+            mealId: payload.mealId
+        )
     }
 }
 

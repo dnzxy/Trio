@@ -286,14 +286,42 @@ actor WatchLoanCoordinator {
         case answered(WatchLoanTreatmentOutcome)
         /// Sent, and no answer in time. Never sent again: the watch's records tell what happened.
         case noAnswer
+        /// A remote command the watch had already got straight from the sender and answered there; `outcome` is how it
+        /// went. The sender has that answer.
+        case answeredSender(WatchLoanTreatmentOutcome)
+
+        /// The watch's answer however it was given: `answeredSender` as `answered`.
+        var plain: TreatmentRelayResult {
+            switch self {
+            case let .answered(.answeredSender(outcome)),
+                 let .answeredSender(outcome):
+                return TreatmentRelayResult.answered(outcome).plain
+            case .answered,
+                 .noAnswer,
+                 .notSent:
+                return self
+            }
+        }
+
+        var isDone: Bool { plain == .answered(.done) }
     }
 
     /// Sends a treatment entered on this phone to the watch that holds the pump, and waits for its answer.
     /// The watch app is rarely in reach, so it may queue; the watch refuses a request past its lifetime.
     /// `arrived` is called once the watch has it and is about to run it.
-    func relay(_ treatment: WatchLoanTreatment, arrived: (@Sendable() -> Void)? = nil) async -> TreatmentRelayResult {
+    /// - Parameter remoteCommandKey: for a remote command passed on (`WatchLoanTreatmentRequest.remoteCommandKey`).
+    func relay(
+        _ treatment: WatchLoanTreatment,
+        remoteCommandKey: String? = nil,
+        arrived: (@Sendable() -> Void)? = nil
+    ) async -> TreatmentRelayResult {
         guard case let .lent(epoch) = state else { return .notSent }
-        let request = WatchLoanTreatmentRequest(requestID: UUID(), issuedAt: now(), treatment: treatment)
+        let request = WatchLoanTreatmentRequest(
+            requestID: UUID(),
+            issuedAt: now(),
+            treatment: treatment,
+            remoteCommandKey: remoteCommandKey
+        )
         let envelope = WatchLoanEnvelope(
             protocolVersion: WatchLoanEnvelope.currentProtocolVersion,
             messageID: UUID(),
@@ -319,14 +347,26 @@ actor WatchLoanCoordinator {
             warning(.watch, "No answer from Apple Watch to a treatment sent from this iPhone")
             return .noAnswer
         }
+        if case let .answeredSender(first) = outcome {
+            info(.watch, "Apple Watch had this remote command straight from the sender and answered it there")
+            return .answeredSender(first)
+        }
         return .answered(outcome)
+    }
+
+    /// Tells the watch this phone has a remote command (`WatchLoanRemoteCommandSeen`): live when it can be, else queued.
+    func noteRemoteCommandSeen(_ key: String) {
+        guard case let .lent(epoch) = state,
+              let data = try? JSONEncoder().encode(WatchLoanRemoteCommandSeen(epoch: epoch, key: key))
+        else { return }
+        host.transport?.sendUrgent([WatchLoanWireKey.remoteCommandSeen: data])
     }
 
     /// Asks the watch to stop the bolus that started at `startedAt`. Hidden on the phone once the watch confirms.
     func cancelWatchBolus(startedAt: Date) async -> TreatmentRelayResult {
         let result = await relay(.cancelBolus(startedAt: startedAt))
         info(.watch, "Bolus cancel sent to Apple Watch: \(result)")
-        if result == .answered(.done), let report = watchBolus {
+        if result.isDone, let report = watchBolus {
             watchBolus = (nil, report.epoch, now())
         }
         return result

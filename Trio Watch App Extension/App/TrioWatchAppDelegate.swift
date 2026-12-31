@@ -1,3 +1,4 @@
+import WatchConnectivity
 import WatchKit
 
 /// The CGM wakes the app through Bluetooth; each wake is held long enough for the sensor's re-connect, which keeps the
@@ -19,6 +20,19 @@ final class TrioWatchAppDelegate: NSObject, WKApplicationDelegate {
             DispatchQueue.main.async { self.handle(backgroundTasks) }
             return
         }
+        // Trio on Watch's Nightscout uploads run in a background URLSession; its news wakes the app with these, which
+        // are completed once the session has delivered it
+        var backgroundTasks = backgroundTasks
+        for case let task as WKURLSessionRefreshBackgroundTask in backgroundTasks {
+            backgroundTasks.remove(task)
+            // completed when the session is done, or at the latest when watchOS ends the time it gave
+            task.expirationHandler = { [weak self, weak task] in
+                let expire = { if let task { self?.complete(task) } }
+                if Thread.isMainThread { expire() } else { DispatchQueue.main.sync(execute: expire) }
+            }
+            WatchLoanNightscoutUploader.shared.handleSessionEvents(task) { [weak self] in self?.complete(task) }
+        }
+        guard !backgroundTasks.isEmpty else { return }
         // while Trio on Watch reads the sensor, its wakes are held until the loop cycle they start has finished
         if WatchLoanRuntime.ownsSensor {
             WatchBackgroundTasks.shared.handle(backgroundTasks)
@@ -88,5 +102,60 @@ final class TrioWatchAppDelegate: NSObject, WKApplicationDelegate {
         completed.append(task)
         if completed.count > 128 { completed.removeFirst(32) }
         task.setTaskCompletedWithSnapshot(false)
+    }
+
+    // MARK: - Remote commands sent straight to the watch (Trio on Watch)
+
+    func applicationDidFinishLaunching() {
+        #if TRIO_ON_WATCH
+            // while it holds the pump, LoopFollow's commands come straight from the sender too, as pushes
+            WKApplication.shared().registerForRemoteNotifications()
+        #endif
+    }
+
+    func didRegisterForRemoteNotifications(withDeviceToken deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        // only its end, enough to tell a new token: logs get shared
+        WatchLogger.shared.info(.connectivity, "Push token …\(token.suffix(6)) registered")
+        WatchPushToken.sendToPhone(token)
+    }
+
+    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        WatchLogger.shared.warning(.connectivity, "Registering for remote commands failed", error: error)
+    }
+
+    func didReceiveRemoteNotification(
+        _ userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (WKBackgroundFetchResult) -> Void
+    ) {
+        guard let encrypted = userInfo["encrypted_data"] as? String else { return completionHandler(.noData) }
+        Task { @MainActor in
+            guard let host = WatchLoanRuntime.host else {
+                WatchLogger.shared.debug(.connectivity, "Remote command dropped: Trio on Watch is off in this build")
+                return completionHandler(.noData)
+            }
+            // the wake lasts until the command is done and the sender has its answer
+            await host.handleRemoteCommandPush(encrypted)
+            completionHandler(.newData)
+        }
+    }
+}
+
+/// The watch's push token reaches the phone queued, whenever it is back, and again only when it changed.
+/// WatchConnectivity may not be active yet this early in the launch: tried again a little later.
+enum WatchPushToken {
+    private static let sentKey = "TrioOnWatch.pushTokenSent"
+
+    static func sendToPhone(_ token: String, attempt: Int = 1) {
+        guard UserDefaults.standard.string(forKey: sentKey) != token else { return }
+        let session = WCSession.default
+        guard WCSession.isSupported(), session.activationState == .activated else {
+            guard attempt < 10 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { sendToPhone(token, attempt: attempt + 1) }
+            return
+        }
+        session.transferUserInfo([WatchMessageKeys.watchPushToken: token])
+        UserDefaults.standard.set(token, forKey: sentKey)
+        WatchLogger.shared.info(.connectivity, "Push token sent to the iPhone")
     }
 }

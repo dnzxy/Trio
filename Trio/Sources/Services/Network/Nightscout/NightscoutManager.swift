@@ -864,6 +864,8 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                     teamID: teamID,
                     expirationDate: expireDate,
                     remoteCommands: remoteCommands,
+                    watchDeviceToken: BaseWatchManager.watchPushToken,
+                    watchBundleIdentifier: BaseWatchManager.watchPushToken == nil ? nil : bundleIdentifier + ".watchkitapp",
                     profileEditLimits: profileEditLimits,
                     scheduledSwitches: scheduledSwitches,
                     scheduledSwitchesFingerprint: scheduledSwitches.fingerprint

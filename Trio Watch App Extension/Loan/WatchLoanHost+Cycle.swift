@@ -299,6 +299,11 @@ extension WatchLoanHost {
         ))
         checkBattery()
         await sendRecords(epoch: epoch)
+        uploadDeviceStatus(
+            determination,
+            enacted: (plan.tempBasal != nil || plan.bolus != nil) && confirmed,
+            dosingMode: inputs.dosingMode.rawValue
+        )
 
         // the heaviest stage runs after the commands, on its 30-minute cadence
         if !OrefRun.isAutosensFresh(cycleInfo.autosens, now: now) {
@@ -662,6 +667,10 @@ extension WatchLoanHost {
                 batch.bolus = bolusDelivery
                 let data = try batch.encoded()
                 env.transport.send([WatchLoanWireKey.records: data])
+                // the same records to Nightscout, from the watch, while it holds the pump (once per batch)
+                if case .holding = state {
+                    WatchLoanNightscoutUploader.shared.upload(batch)
+                }
                 batchesSent += 1
                 WatchLogger.shared.info(
                     .connectivity,
@@ -671,6 +680,25 @@ extension WatchLoanHost {
         } catch {
             WatchLogger.shared.warning(.connectivity, "Record batch not sent", error: error)
         }
+    }
+
+    /// This loop as a Nightscout device status, from the watch (`WatchLoanNightscout.deviceStatus`).
+    private func uploadDeviceStatus(_ determination: Determination, enacted: Bool, dosingMode: String) {
+        guard let status = loopStatusForPhone() else { return }
+        let battery = env.batteryLevel().map { Int(($0 * 100).rounded()) }
+        WatchLoanNightscoutUploader.shared.upload(WatchLoanNightscout.deviceStatus(
+            determination: determination,
+            enacted: enacted,
+            units: snapshot?.bolusCalculator.units ?? .mgdL,
+            at: status.at,
+            iob: status.iob,
+            reservoir: status.reservoirAboveReadingLimit ? nil : status.reservoir,
+            suspended: status.insulinSuspended,
+            bolusing: bolusDelivery != nil,
+            dosingMode: dosingMode,
+            version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown",
+            watchBattery: battery
+        ))
     }
 
     /// Between cycles, and after a cycle that stopped early: a reachable phone gets what changed right away.

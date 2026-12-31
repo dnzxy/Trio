@@ -87,6 +87,10 @@ struct NightscoutProfileStore: JSON {
     let expirationDate: Date?
     /// Remote command types this build accepts; followers hide unsupported actions.
     let remoteCommands: [String]?
+    /// Trio on Watch's push token and bundle identifier, for a follower (LoopFollow) to send a remote command straight
+    /// to the watch too: while the watch holds the pump it may be away from this phone. Left out without one.
+    var watchDeviceToken: String? = nil
+    var watchBundleIdentifier: String? = nil
     var profileEditLimits: NightscoutProfileEditLimits? = nil
     /// Default is named by its store key.
     var scheduledSwitches: [ScheduledProfileSwitch]? = nil

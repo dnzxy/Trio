@@ -132,7 +132,9 @@ struct WatchRequest: Identifiable, Equatable {
 /// Sends requests to the watch and keeps their progress, so no screen has to stay open or wait for the answer.
 @MainActor @Observable final class WatchRequestCenter {
     typealias Result = WatchLoanCoordinator.TreatmentRelayResult
-    typealias Relay = (WatchLoanTreatment, @escaping @Sendable() -> Void) async -> Result
+    /// The treatment, the key of the remote command it comes from (`WatchLoanTreatmentRequest.remoteCommandKey`), and
+    /// what to call once the watch has it.
+    typealias Relay = (WatchLoanTreatment, String?, @escaping @Sendable() -> Void) async -> Result
 
     private(set) var requests: [WatchRequest] = []
     @ObservationIgnored private let relay: Relay
@@ -162,7 +164,12 @@ struct WatchRequest: Identifiable, Equatable {
     }
 
     /// Nil when the same request is still running: nothing was sent.
-    @discardableResult func send(_ treatment: WatchLoanTreatment, presetName: String? = nil) async -> Result? {
+    /// - Parameter remoteCommandKey: for a remote command passed on to the watch (`TrioRemoteControl.relayToWatch`).
+    @discardableResult func send(
+        _ treatment: WatchLoanTreatment,
+        presetName: String? = nil,
+        remoteCommandKey: String? = nil
+    ) async -> Result? {
         guard canSend(treatment) else { return nil }
         let request = WatchRequest(treatment: treatment, presetName: presetName)
         let id = request.id
@@ -173,13 +180,13 @@ struct WatchRequest: Identifiable, Equatable {
             try await Task.sleep(for: .seconds(WatchRequest.slowAfter))
             update(id) { if $0.stage == .sending { $0.stage = .slow } }
         }
-        let result = await relay(treatment) { [weak self] in
+        let result = await relay(treatment, remoteCommandKey) { [weak self] in
             Task { @MainActor in self?.update(id) { if $0.isRunning { $0.stage = .arrived } } }
         }
         slow.cancel()
 
         update(id) { $0.stage = Self.stage(for: result, of: treatment) }
-        if result == .answered(.done) {
+        if result.isDone {
             Task {
                 try? await Task.sleep(for: .seconds(WatchRequest.doneShownFor))
                 dismiss(id)
@@ -210,12 +217,16 @@ struct WatchRequest: Identifiable, Equatable {
     }
 
     static func stage(for result: Result, of treatment: WatchLoanTreatment) -> WatchRequest.Stage {
-        switch result {
+        switch result.plain {
         case .answered(.done): return .done
         case .answered(.refused),
              .notSent: return .refused(result.text(for: treatment))
         case .answered(.unconfirmed),
              .noAnswer: return .unclear(result.text(for: treatment))
+        case .answered(.answeredSender),
+             .answeredSender:
+            // `plain` never gives these
+            return .unclear(result.text(for: treatment))
         }
     }
 

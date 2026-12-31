@@ -70,8 +70,21 @@ import WatchKit
         host?.env.cgm?.isActive ?? false
     }
 
+    private static let lastPhoneContactKey = "TrioOnWatch.lastPhoneContactAt"
+
+    /// When the watch last heard from the phone, by any WatchConnectivity message (`receive`). The watch runs a
+    /// remote command straight from the sender only once the phone has been silent a while.
+    nonisolated static var lastPhoneContactAt: Date? {
+        UserDefaults.standard.object(forKey: lastPhoneContactKey) as? Date
+    }
+
+    nonisolated static func notePhoneContact() {
+        UserDefaults.standard.set(Date(), forKey: lastPhoneContactKey)
+    }
+
     /// A WatchConnectivity payload; true when it was a loan payload.
     nonisolated static func receive(_ payload: [String: Any]) -> Bool {
+        notePhoneContact()
         guard WatchLoanWireKey.isLoanPayload(payload) else { return false }
         Task { @MainActor in
             guard let host else {

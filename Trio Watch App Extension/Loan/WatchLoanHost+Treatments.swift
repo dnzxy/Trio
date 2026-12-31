@@ -462,6 +462,15 @@ extension WatchLoanHost {
     func handleTreatmentRequest(_ request: WatchLoanTreatmentRequest, epoch: Int64) async {
         let held = env.beginActivity("Trio phone request")
         defer { held.end() }
+        // a remote command the sender also sent straight to the watch: one copy runs
+        if let key = request.remoteCommandKey, let copy = await remoteCopyAnswer(key) {
+            WatchLogger.shared.info(
+                .treatments,
+                "Phone request \(Self.name(request.treatment)): already had it straight from the sender"
+            )
+            send(WatchLoanMessage(epoch: epoch, kind: .treatmentResult(requestID: request.requestID, outcome: copy)))
+            return
+        }
         var answered = false
         await run(request, epoch: epoch) { outcome in
             guard !answered else { return }
@@ -471,9 +480,12 @@ extension WatchLoanHost {
         }
     }
 
-    private func run(
+    /// - Parameter toPhone: false for a remote command that came straight from the sender: the phone isn't told it
+    ///   arrived.
+    func run(
         _ request: WatchLoanTreatmentRequest,
         epoch: Int64,
+        toPhone: Bool = true,
         answer: @escaping (WatchLoanTreatmentOutcome) -> Void
     ) async {
         guard case let .holding(holding) = state, holding == epoch else {
@@ -488,7 +500,7 @@ extension WatchLoanHost {
                 comment: "Refusal of a request from iPhone during Trio on Watch"
             )))
         }
-        send(WatchLoanMessage(epoch: epoch, kind: .treatmentReceived(requestID: request.requestID)))
+        if toPhone { send(WatchLoanMessage(epoch: epoch, kind: .treatmentReceived(requestID: request.requestID))) }
         let notSaved = String(
             localized: "Trio on Watch could not save it. Nothing was done.",
             comment: "Refusal of a request from iPhone during Trio on Watch"
@@ -581,7 +593,7 @@ extension WatchLoanHost {
         }
     }
 
-    private static func name(_ treatment: WatchLoanTreatment) -> String {
+    static func name(_ treatment: WatchLoanTreatment) -> String {
         switch treatment {
         case let .bolus(units, carbs): return "bolus \(units) U, carbs \(carbs) g"
         case let .carbs(grams, _): return "carbs \(grams) g"

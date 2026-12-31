@@ -84,6 +84,30 @@ struct WatchLoanSnapshot: Codable {
     var tempTargetPresets: [TempTargetPreset] = []
     /// The phone's override presets, for the watch to start one.
     var overridePresets: [OverridePreset] = []
+    /// Nightscout, for Trio on Watch's own uploads while it holds the pump (`WatchLoanNightscout`): the site and the
+    /// SHA-1 of its API secret, as the watch's own reading upload gets them. Nil when the phone doesn't upload, and
+    /// from a phone build that doesn't send it.
+    var nightscout: NightscoutAccess? = nil
+
+    struct NightscoutAccess: Codable, Equatable {
+        var url: URL
+        var secretHash: String
+        /// The phone uploads readings ("Upload Glucose"); doses, carbs and loops go whenever it uploads at all.
+        var uploadGlucose: Bool
+    }
+
+    /// Remote control's shared secret, so the watch can open a remote command (LoopFollow) sent straight to it while
+    /// it holds the pump (`WatchLoanRemoteCommand`). Nil when remote control is off, and from a phone build that
+    /// doesn't send it. Kept with the snapshot, never in the log.
+    var remoteControl: RemoteControlAccess? = nil
+
+    struct RemoteControlAccess: Codable, Equatable {
+        var sharedSecret: String
+    }
+
+    /// This phone's boluses and carbs of the last 6 hours with their Nightscout `_id`s, for the remote treatment guard
+    /// on a command sent straight to the watch (`WatchLoanRemoteGuard`). Nil without remote control.
+    var remoteGuardHistory: WatchLoanRemoteGuard.PhoneHistory? = nil
 
     /// An override preset as the phone stores it; started, oref reads `state` with `enabled` set.
     struct OverridePreset: Codable {

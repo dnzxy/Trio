@@ -22,6 +22,7 @@ struct WatchLoanFiles {
         case intent = "dose-intent.json"
         case records = "loan-records.json"
         case inbox = "loan-inbox.json"
+        case remoteCommands = "loan-remote-commands.json"
         case cycle = "loan-cycle.json"
     }
 

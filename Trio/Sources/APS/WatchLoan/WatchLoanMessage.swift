@@ -128,6 +128,9 @@ struct WatchLoanTreatmentRequest: Codable, Equatable, Hashable {
     /// The phone's clock; the loan start checked both clocks agree.
     let issuedAt: Date
     let treatment: WatchLoanTreatment
+    /// For a remote command the phone passes on: its key (`WatchLoanRemoteCommand.key`). The sender may also have sent
+    /// it straight to the watch, which acts on one copy (`WatchLoanRemoteLedger`).
+    var remoteCommandKey: String? = nil
 
     /// Either way: a request dated far ahead is as untrustworthy as a stale one.
     func isExpired(at now: Date) -> Bool {
@@ -142,6 +145,9 @@ enum WatchLoanTreatmentOutcome: Codable, Equatable, Hashable {
     case refused(reason: String)
     /// Sent to the pump without an answer: counted as given, and never sent again.
     case unconfirmed
+    /// A remote command the watch got straight from the sender first and answered there: this is how it went. The
+    /// phone tells the sender nothing more.
+    indirect case answeredSender(WatchLoanTreatmentOutcome)
 }
 
 /// Stop (watch to phone) and revoke (phone to watch). Its wire format never changes, so any protocol version

@@ -22,7 +22,7 @@ final class ServiceAssembly: Assembly {
         container.register(WatchRequestCenter.self) { r in
             let coordinator = r.resolve(WatchLoanCoordinator.self)!
             return WatchRequestCenter(
-                relay: { await coordinator.relay($0, arrived: $1) },
+                relay: { await coordinator.relay($0, remoteCommandKey: $1, arrived: $2) },
                 onProblem: { request in
                     guard UIApplication.shared.applicationState != .active, let problem = request.problem else { return }
                     coordinator.host.requestNotDone(title: request.title, body: problem)

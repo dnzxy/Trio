@@ -114,7 +114,7 @@ struct WatchRequestRow: View {
 
 extension WatchLoanCoordinator.TreatmentRelayResult {
     func text(for treatment: WatchLoanTreatment) -> String {
-        switch self {
+        switch plain {
         case .notSent:
             return String(
                 localized: "Apple Watch is not in control. Nothing was sent.",
@@ -139,6 +139,10 @@ extension WatchLoanCoordinator.TreatmentRelayResult {
                 localized: "Sent. Your watch will apply it when it can be reached.",
                 comment: "Trio on Watch: no answer yet to a queued request from iPhone"
             )
+        case .answered(.answeredSender),
+             .answeredSender:
+            // `plain` never gives these
+            return String(localized: "Done on Apple Watch.", comment: "Trio on Watch: a request from iPhone was done")
         }
     }
 }
